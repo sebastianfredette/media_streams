@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "media_streams"
-VERSION: Final = "1.1.1"
+VERSION: Final = "1.1.2"
 
 CONF_SERVER_TYPE: Final = "server_type"
 CONF_GRACE_PERIOD: Final = "grace_period"
@@ -32,4 +32,5 @@ EVENT_SESSION_ENDED: Final = f"{DOMAIN}_session_ended"
 
 CARD_FILENAME: Final = "media-streams-card.js"
 CARD_URL: Final = f"/{DOMAIN}/{CARD_FILENAME}"
-ART_URL: Final = f"/api/{DOMAIN}/art/{{entry_id}}/{{session_id}}"
+ART_URL: Final = f"/api/{DOMAIN}/art/{{entry_id}}/{{key}}"
+ART_CACHE_SIZE: Final = 256

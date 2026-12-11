@@ -62,7 +62,8 @@ async def test_setup_and_sensors(
     assert state.attributes["paused"] == 1
     sessions = state.attributes["sessions"]
     assert [s["id"] for s in sessions] == ["plex-a", "plex-b", "plex-c"]
-    assert sessions[0]["image"].startswith(f"/api/media_streams/art/{plex_entry.entry_id}/plex-a?token=")
+    assert sessions[0]["image"].startswith(f"/api/media_streams/art/{plex_entry.entry_id}/")
+    assert "?token=" in sessions[0]["image"]
     assert "image_path" not in sessions[0]
 
     assert hass.states.get("sensor.plex_nas_transcoding").state == "1"
@@ -219,7 +220,8 @@ async def test_artwork_proxy_and_card(
 
     resp = await client.get(url.replace("token=", "token=x"))
     assert resp.status == 403
-    resp = await client.get(url.replace("/plex-a?", "/nope?"))
+    key = url.split("/")[-1].split("?")[0]
+    resp = await client.get(url.replace(f"/{key}?", "/nope?"))
     assert resp.status == 404
 
     resp = await client.get(CARD_URL)
@@ -249,3 +251,41 @@ async def test_artwork_falls_back(
     resp = await client.get(url)
     assert resp.status == 200
     assert await resp.read() == b"JPEG"
+
+
+async def test_artwork_survives_item_switch(
+    hass: HomeAssistant,
+    hass_client_no_auth,
+    aioclient_mock: AiohttpClientMocker,
+    plex_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A URL handed out for one item keeps serving that item after the session moves on.
+
+    Jellyfin merges playback from two tabs of one browser into one session that
+    flips between items, so this happens in practice.
+    """
+    await async_setup_component(hass, "http", {})
+    metadata = load("plex_sessions.json")["MediaContainer"]["Metadata"]
+    _plex(aioclient_mock, [metadata[0]])
+    plex_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(plex_entry.entry_id)
+    await hass.async_block_till_done()
+    show_url = hass.states.get(ENTITY).attributes["sessions"][0]["image"]
+
+    switched = copy.deepcopy(metadata[1])
+    switched["Session"]["id"] = "plex-a"  # same session, now playing the movie
+    _plex(aioclient_mock, [switched])
+    aioclient_mock.get(
+        f"{PLEX_URL}/photo/:/transcode", content=b"POSTER", headers={"Content-Type": "image/jpeg"}
+    )
+    await _poll(hass, freezer)
+    movie_url = hass.states.get(ENTITY).attributes["sessions"][0]["image"]
+    assert movie_url != show_url
+
+    client = await hass_client_no_auth()
+    for url, thumb in ((show_url, "/library/metadata/3/"), (movie_url, "/library/metadata/9/")):
+        aioclient_mock.mock_calls.clear()
+        resp = await client.get(url)
+        assert resp.status == 200
+        assert aioclient_mock.mock_calls[0][1].query["url"].startswith(thumb)

@@ -218,9 +218,16 @@ class JellyfinClient(MediaServerClient):
             art_ids.insert(0, item.get("Id"))
         else:
             art_ids.append(item.get("Id"))
+        owners = [art_id for art_id in art_ids if art_id]
+        # Posters first, then a thumb or backdrop for items without one.
         image_paths = list(
             dict.fromkeys(
-                f"/Items/{art_id}/Images/Primary?maxHeight=360&quality=85" for art_id in art_ids if art_id
+                [f"/Items/{o}/Images/Primary?maxHeight=360&quality=85" for o in owners]
+                + [
+                    f"/Items/{owners[-1]}/Images/{kind}?maxHeight=360&quality=85"
+                    for kind in ("Thumb", "Backdrop")
+                    if owners
+                ]
             )
         )
 
