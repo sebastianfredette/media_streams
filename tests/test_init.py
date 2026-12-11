@@ -225,3 +225,27 @@ async def test_artwork_proxy_and_card(
     resp = await client.get(CARD_URL)
     assert resp.status == 200
     assert "media-streams-card" in await resp.text()
+
+
+async def test_artwork_falls_back(
+    hass: HomeAssistant,
+    hass_client_no_auth,
+    aioclient_mock: AiohttpClientMocker,
+    jellyfin_entry: MockConfigEntry,
+) -> None:
+    """If the series poster is missing, the episode's own image is used."""
+    await async_setup_component(hass, "http", {})
+    aioclient_mock.get(f"{JELLYFIN_URL}/Sessions", json=load("jellyfin_sessions.json"))
+    aioclient_mock.get(f"{JELLYFIN_URL}/Items/series1/Images/Primary", status=404)
+    aioclient_mock.get(
+        f"{JELLYFIN_URL}/Items/ep1/Images/Primary", content=b"JPEG", headers={"Content-Type": "image/jpeg"}
+    )
+    jellyfin_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(jellyfin_entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = await hass_client_no_auth()
+    url = hass.states.get("sensor.media_streams_jellyfin").attributes["sessions"][0]["image"]
+    resp = await client.get(url)
+    assert resp.status == 200
+    assert await resp.read() == b"JPEG"

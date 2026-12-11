@@ -52,8 +52,13 @@ class Session:
     quality: str | None = None
     bitrate: int | None = None  # kbit/s
     location: str | None = None  # lan, wan
-    # Server-side path of the artwork; never exposed directly, it is proxied.
-    image_path: str | None = field(default=None, repr=False)
+    # Server-side paths of the artwork, best first; never exposed, they are proxied.
+    image_paths: list[str] = field(default_factory=list, repr=False)
+
+    @property
+    def image_path(self) -> str | None:
+        """Preferred artwork path."""
+        return self.image_paths[0] if self.image_paths else None
 
     @property
     def progress(self) -> float | None:
@@ -65,7 +70,7 @@ class Session:
     def as_dict(self) -> dict[str, Any]:
         """Public representation, without server internals."""
         data = asdict(self)
-        data.pop("image_path")
+        data.pop("image_paths")
         data["progress"] = self.progress
         return data
 
@@ -187,20 +192,20 @@ class JellyfinClient(MediaServerClient):
 
         title = item.get("Name") or "Unknown"
         subtitle = None
-        image_path = None
+        # Artwork owners, best first. Image tags are not always included in the
+        # session payload, so they only decide order, never whether we try.
+        art_ids: list[str | None] = []
         if item_type == "Episode":
             media_type = "episode"
             season, episode = item.get("ParentIndexNumber"), item.get("IndexNumber")
             code = f"S{season:02d}E{episode:02d}" if season is not None and episode is not None else None
             subtitle = " · ".join(p for p in (item.get("SeriesName"), code) if p) or None
-            if item.get("SeriesId") and item.get("SeriesPrimaryImageTag"):
-                image_path = f"/Items/{item['SeriesId']}/Images/Primary"
+            art_ids = [item.get("SeriesId"), item.get("SeasonId")]
         elif item_type == "Audio":
             media_type = "track"
             artist = item.get("AlbumArtist") or ", ".join(item.get("Artists") or [])
             subtitle = " · ".join(p for p in (artist, item.get("Album")) if p) or None
-            if item.get("AlbumId") and item.get("AlbumPrimaryImageTag"):
-                image_path = f"/Items/{item['AlbumId']}/Images/Primary"
+            art_ids = [item.get("AlbumId")]
         elif item_type == "Movie":
             media_type = "movie"
             subtitle = str(item["ProductionYear"]) if item.get("ProductionYear") else None
@@ -209,10 +214,15 @@ class JellyfinClient(MediaServerClient):
         else:
             media_type = "video" if item.get("MediaType") == "Video" else "other"
 
-        if image_path is None and (item.get("ImageTags") or {}).get("Primary") and item.get("Id"):
-            image_path = f"/Items/{item['Id']}/Images/Primary"
-        if image_path:
-            image_path += "?maxHeight=360&quality=85"
+        if (item.get("ImageTags") or {}).get("Primary") and media_type in ("movie", "video", "live", "other"):
+            art_ids.insert(0, item.get("Id"))
+        else:
+            art_ids.append(item.get("Id"))
+        image_paths = list(
+            dict.fromkeys(
+                f"/Items/{art_id}/Images/Primary?maxHeight=360&quality=85" for art_id in art_ids if art_id
+            )
+        )
 
         method = {
             "DirectPlay": "direct_play",
@@ -255,7 +265,7 @@ class JellyfinClient(MediaServerClient):
             method=method,
             quality=_resolution_label(width, height) if media_type != "track" else None,
             bitrate=round(bitrate / 1000) if bitrate else None,
-            image_path=image_path,
+            image_paths=image_paths,
         )
 
 
@@ -306,18 +316,18 @@ class PlexClient(MediaServerClient):
 
         title = raw.get("title") or "Unknown"
         subtitle = None
-        thumb = raw.get("thumb")
+        thumbs = [raw.get("thumb")]
         if plex_type == "episode":
             media_type = "episode"
             season, episode = raw.get("parentIndex"), raw.get("index")
             code = f"S{int(season):02d}E{int(episode):02d}" if season is not None and episode is not None else None
             subtitle = " · ".join(p for p in (raw.get("grandparentTitle"), code) if p) or None
-            thumb = raw.get("grandparentThumb") or thumb
+            thumbs = [raw.get("grandparentThumb"), raw.get("parentThumb"), *thumbs]
         elif plex_type == "track":
             media_type = "track"
             artist = raw.get("originalTitle") or raw.get("grandparentTitle")
             subtitle = " · ".join(p for p in (artist, raw.get("parentTitle")) if p) or None
-            thumb = raw.get("parentThumb") or thumb
+            thumbs = [raw.get("parentThumb"), raw.get("grandparentThumb"), *thumbs]
         elif plex_type == "movie":
             media_type = "movie"
             subtitle = str(raw["year"]) if raw.get("year") else None
@@ -349,12 +359,14 @@ class PlexClient(MediaServerClient):
         if state not in ("playing", "paused", "buffering"):
             state = "playing"
 
-        image_path = None
-        if thumb:
-            image_path = (
+        image_paths = list(
+            dict.fromkeys(
                 "/photo/:/transcode?width=360&height=360&minSize=1&upscale=1&url="
                 + quote(thumb, safe="")
+                for thumb in thumbs
+                if thumb
             )
+        )
 
         duration = raw.get("duration")
         offset = raw.get("viewOffset")
@@ -374,7 +386,7 @@ class PlexClient(MediaServerClient):
             quality=quality,
             bitrate=int(bandwidth) if bandwidth else None,
             location=session.get("location"),
-            image_path=image_path,
+            image_paths=image_paths,
         )
 
 

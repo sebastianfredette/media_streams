@@ -13,6 +13,7 @@ See what's playing on your **Plex** and **Jellyfin** servers: who's watching, wh
 - **Automation events**: `media_streams_session_started` and `media_streams_session_ended`.
 - **Dashboard card**:
   - Artwork, smooth progress bars, and transcode and quality badges.
+  - A small chart of how many streams there were over the last few hours.
   - All your servers in one list.
   - Installed automatically, with a visual editor.
 - **Re-authentication**: if a token stops working, Home Assistant asks for a new one instead of failing silently.
@@ -84,7 +85,10 @@ entities:                 # limit to specific servers
 show_artwork: true
 show_progress: true
 hide_when_empty: false    # hide the card when nothing is playing
+history_hours: 6          # small chart of stream count over this many hours; 0 hides it
 ```
+
+The history chart reads the stream count from Home Assistant's recorder and adds all shown servers together. It needs the recorder to keep those sensors, which it does by default.
 
 Clicking a stream opens the server sensor's details. Artwork is proxied through Home Assistant, so your server token never reaches the browser.
 

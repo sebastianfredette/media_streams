@@ -2,7 +2,7 @@
  * Media Streams card for Home Assistant.
  * Served and registered automatically by the media_streams integration.
  */
-const CARD_VERSION = "1.0.0";
+const CARD_VERSION = "1.1.1";
 
 const TYPE_ICONS = {
   movie: "mdi:movie-open-outline",
@@ -14,6 +14,11 @@ const TYPE_ICONS = {
 };
 const SERVER_LABELS = { plex: "Plex", jellyfin: "Jellyfin" };
 const METHOD_LABELS = { transcode: "Transcode", direct_stream: "Direct Stream", direct_play: "Direct Play" };
+
+const HISTORY_REFRESH_MS = 5 * 60 * 1000;
+const SVG_NS = "http://www.w3.org/2000/svg";
+const CHART_W = 300;
+const CHART_H = 64;
 
 const fmtTime = (secs) => {
   if (secs == null || !isFinite(secs)) return "";
@@ -78,7 +83,11 @@ const STYLE = `
     color: var(--secondary-text-color); transition: filter 200ms ease;
   }
   .row.square .art { height: 52px; }
-  .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .art img {
+    position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+    opacity: 0; transition: opacity 250ms ease;
+  }
+  .art img.loaded { opacity: 1; }
   .art ha-icon { --mdc-icon-size: 24px; }
   .art .state-icon {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -133,6 +142,44 @@ const STYLE = `
     font-size: 0.75rem; color: var(--secondary-text-color);
     font-variant-numeric: tabular-nums; white-space: nowrap;
   }
+
+  /* History: a soft gradient layer behind the bottom of the card. */
+  ha-card { position: relative; isolation: isolate; }
+  .header, .empty, .warning, .list, .chart-labels { position: relative; z-index: 1; }
+  .chart {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 64px;
+    z-index: 0; pointer-events: none;
+  }
+  .chart svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .chart .stop-top { stop-color: var(--ms-accent); stop-opacity: 0.34; }
+  .chart .stop-mid { stop-color: var(--ms-accent); stop-opacity: 0.12; }
+  .chart .stop-bottom { stop-color: var(--ms-accent); stop-opacity: 0; }
+  .chart .area { fill: url(#ms-fill); }
+  .chart .line {
+    fill: none; stroke: var(--ms-accent); stroke-width: 2; stroke-opacity: 0.85;
+    stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke;
+  }
+  .chart.idle .area, .chart.idle .now { display: none; }
+  .chart.idle .line { stroke: var(--secondary-text-color); stroke-opacity: 0.25; stroke-width: 1; }
+  .chart .now {
+    position: absolute; right: 16px; width: 8px; height: 8px; margin: -4px -4px 0 0;
+    border-radius: 50%; background: var(--ms-accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ms-accent) 25%, transparent);
+  }
+  .chart .now.live { animation: ms-pulse 2.4s ease-out infinite; }
+  @keyframes ms-pulse {
+    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ms-accent) 55%, transparent); }
+    70%, 100% { box-shadow: 0 0 0 10px color-mix(in srgb, var(--ms-accent) 0%, transparent); }
+  }
+  @media (prefers-reduced-motion: reduce) { .chart .now.live { animation: none; } }
+  :host { --ms-accent: var(--primary-color); }
+  .chart-labels {
+    display: flex; justify-content: space-between; align-items: baseline;
+    padding: 2px 16px 10px; margin-top: 28px;
+    font-size: 0.72rem; letter-spacing: 0.02em; color: var(--secondary-text-color);
+    font-variant-numeric: tabular-nums;
+  }
+  .chart-labels b { color: var(--primary-text-color); font-weight: 600; }
 `;
 
 class MediaStreamsCard extends HTMLElement {
@@ -162,11 +209,13 @@ class MediaStreamsCard extends HTMLElement {
       hide_when_empty: false,
       show_artwork: true,
       show_progress: true,
+      history_hours: 6,
       ...config,
       entities: entities ? [].concat(entities).map((e) => (typeof e === "string" ? e : e.entity)) : null,
     };
     this._built = false;
     this._states = [];
+    this._history = null;
     if (this._hass) this.hass = this._hass;
   }
 
@@ -223,6 +272,33 @@ class MediaStreamsCard extends HTMLElement {
     el("span", null, this._empty).textContent = "Nothing playing";
     this._warning = el("div", "warning", card);
     this._list = el("div", "list", card);
+    this._chart = el("div", "chart", card);
+    this._chart.innerHTML = `
+      <svg viewBox="0 0 ${CHART_W} ${CHART_H}" preserveAspectRatio="none" role="img">
+        <defs>
+          <linearGradient id="ms-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" class="stop-top"></stop>
+            <stop offset="0.55" class="stop-mid"></stop>
+            <stop offset="1" class="stop-bottom"></stop>
+          </linearGradient>
+          <linearGradient id="ms-fade" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="#fff" stop-opacity="0"></stop>
+            <stop offset="0.3" stop-color="#fff" stop-opacity="0.35"></stop>
+            <stop offset="0.7" stop-color="#fff" stop-opacity="0.85"></stop>
+            <stop offset="1" stop-color="#fff" stop-opacity="1"></stop>
+          </linearGradient>
+          <mask id="ms-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="${CHART_W}" height="${CHART_H}">
+            <rect width="${CHART_W}" height="${CHART_H}" fill="url(#ms-fade)"></rect>
+          </mask>
+        </defs>
+        <g mask="url(#ms-mask)"><path class="area"></path><path class="line"></path></g>
+      </svg>
+      <div class="now"></div>`;
+    this._chartLabels = el("div", "chart-labels", card);
+    this._chartFrom = el("span", null, this._chartLabels);
+    this._chartPeak = el("span", null, this._chartLabels);
+    this._chartLabels.hidden = true;
+    this._chart.hidden = true;
     this._rows.clear();
     this.classList.toggle("no-art", !this._config.show_artwork);
     this._built = true;
@@ -293,6 +369,121 @@ class MediaStreamsCard extends HTMLElement {
     });
 
     this._tick();
+    this._updateHistory();
+  }
+
+  /** Total of the server sensors right now. */
+  _currentTotal() {
+    const values = this._states.map((st) => Number(st?.state)).filter(Number.isFinite);
+    return values.length ? values.reduce((a, b) => a + b, 0) : null;
+  }
+
+  _updateHistory() {
+    const hours = Number(this._config.history_hours) || 0;
+    if (hours <= 0 || !this._hass?.callWS || !this._ids?.length) {
+      this._chart.hidden = this._chartLabels.hidden = true;
+      return;
+    }
+    const key = `${this._ids.join(",")}|${hours}`;
+    const h = this._history;
+    if (!this._fetching && (!h || h.key !== key || Date.now() - h.fetchedAt > HISTORY_REFRESH_MS)) {
+      this._fetchHistory(key, hours);
+    }
+    this._drawChart();
+  }
+
+  async _fetchHistory(key, hours) {
+    this._fetching = true;
+    const end = Date.now();
+    const start = end - hours * 3600 * 1000;
+    try {
+      const result = await this._hass.callWS({
+        type: "history/history_during_period",
+        start_time: new Date(start).toISOString(),
+        end_time: new Date(end).toISOString(),
+        entity_ids: this._ids,
+        minimal_response: true,
+        no_attributes: true,
+        significant_changes_only: false,
+      });
+      // Merge the servers into one step series of the total. Non-numeric states
+      // (unavailable during a restart) carry the last value forward instead of
+      // dropping the line to zero.
+      const events = [];
+      for (const [entityId, rows] of Object.entries(result || {})) {
+        for (const row of rows) {
+          const v = Number(row.s);
+          if (Number.isFinite(v)) events.push([Math.max((row.lu ?? row.lc) * 1000, start), entityId, v]);
+        }
+      }
+      events.sort((a, b) => a[0] - b[0]);
+      const current = {};
+      const points = [];
+      for (const [t, entityId, v] of events) {
+        current[entityId] = v;
+        const total = Object.values(current).reduce((a, b) => a + b, 0);
+        if (points.length && points[points.length - 1][0] === t) points[points.length - 1][1] = total;
+        else if (!points.length || points[points.length - 1][1] !== total) points.push([t, total]);
+      }
+      this._history = { key, hours, points, fetchedAt: Date.now() };
+    } catch (err) {
+      // Recorder disabled or excluded: just don't show the chart.
+      this._history = { key, hours, points: null, fetchedAt: Date.now() };
+    } finally {
+      this._fetching = false;
+    }
+    if (this._built) this._drawChart();
+  }
+
+  _drawChart() {
+    const h = this._history;
+    if (!h || !h.points) {
+      this._chart.hidden = this._chartLabels.hidden = true;
+      return;
+    }
+    this._chart.hidden = this._chartLabels.hidden = false; // before measuring width
+    const end = Date.now();
+    const start = end - h.hours * 3600 * 1000;
+    const pts = h.points.filter(([t]) => t >= start);
+    const last = h.points.length ? h.points[h.points.length - 1][1] : 0;
+    const now = this._currentTotal() ?? last;
+    // Value at the left edge: the last point before the window, else the first known value.
+    const before = h.points.filter(([t]) => t < start).pop();
+    const startValue = before ? before[1] : pts.length ? pts[0][1] : now;
+    const series = [[start, startValue], ...pts, [end, now]];
+    const peak = Math.max(...series.map(([, v]) => v));
+    const max = Math.max(peak, 1);
+    // The series ends at the "now" dot, 16px from the right edge, then runs flat to the edge.
+    const width = this._chart.clientWidth || 400;
+    const endX = CHART_W * (1 - 16 / width);
+    const x = (t) => ((t - start) / (end - start)) * endX;
+    const y = (v) => CHART_H - 2 - (v / max) * (CHART_H - 16);
+    const xy = series.map(([t, v]) => [x(t), y(v)]);
+
+    // Steps with eased corners: honest about whole numbers, but soft to look at.
+    const R = 5;
+    const f = (n) => n.toFixed(2);
+    let d = `M0 ${f(xy[0][1])}`;
+    for (let i = 1; i < xy.length; i++) {
+      const [xi, yi] = xy[i];
+      const yPrev = xy[i - 1][1];
+      if (yi === yPrev) continue;
+      const room = Math.min(xi - xy[i - 1][0], (xy[i + 1]?.[0] ?? endX) - xi);
+      const r = Math.max(0.5, Math.min(R, room / 2));
+      d += ` L${f(xi - r)} ${f(yPrev)} C${f(xi)} ${f(yPrev)} ${f(xi)} ${f(yi)} ${f(xi + r)} ${f(yi)}`;
+    }
+    const yNow = xy[xy.length - 1][1];
+    d += ` L${CHART_W} ${f(yNow)}`;
+
+    this._chart.querySelector(".line").setAttribute("d", d);
+    this._chart.querySelector(".area").setAttribute("d", `${d} L${CHART_W} ${CHART_H} L0 ${CHART_H} Z`);
+    this._chart.querySelector("svg").setAttribute("aria-label", `Streams over the last ${h.hours} hours, peak ${peak}`);
+    const dot = this._chart.querySelector(".now");
+    dot.style.top = `${(yNow / CHART_H) * 100}%`;
+    dot.classList.toggle("live", now > 0);
+    this._chart.classList.toggle("idle", peak === 0);
+    this._chartFrom.textContent = `Last ${h.hours} h`;
+    this._chartPeak.innerHTML = peak === 0 ? "No streams" : `Peak <b>${peak}</b>${now !== peak ? ` · now <b>${now}</b>` : ""}`;
   }
 
   _createRow(s) {
@@ -302,10 +493,12 @@ class MediaStreamsCard extends HTMLElement {
     const art = el("div", "art", root);
     const icon = el("ha-icon", null, art);
     const img = el("img", null, art);
-    img.loading = "lazy";
     img.alt = "";
-    img.addEventListener("error", () => (img.hidden = true));
-    img.addEventListener("load", () => (img.hidden = false));
+    img.decoding = "async";
+    // Fade in on load. The image is never display:none, because Firefox-based
+    // browsers don't load hidden images (so artwork never appeared there).
+    img.addEventListener("error", () => img.classList.remove("loaded"));
+    img.addEventListener("load", () => img.classList.add("loaded"));
     const stateIcon = el("div", "state-icon", art);
     const stateHa = el("ha-icon", null, stateIcon);
     stateHa.icon = "mdi:pause";
@@ -350,12 +543,12 @@ class MediaStreamsCard extends HTMLElement {
     if (row.icon.icon !== icon) row.icon.icon = icon;
     if (s.image && this._config.show_artwork) {
       if (row.img.getAttribute("src") !== s.image) {
-        row.img.hidden = true;
+        row.img.classList.remove("loaded");
         row.img.src = s.image;
       }
     } else {
       row.img.removeAttribute("src");
-      row.img.hidden = true;
+      row.img.classList.remove("loaded");
     }
     row.stateIcon.hidden = s.state !== "paused";
 
@@ -401,8 +594,11 @@ class MediaStreamsCard extends HTMLElement {
 
   _startTimer() {
     if (this._timer) return;
+    let seconds = 0;
     this._timer = setInterval(() => {
       if (this._rows.size) this._tick();
+      // Slide the chart window along (and refetch when due) even when nothing changes.
+      if (++seconds % 60 === 0 && this._built) this._updateHistory();
     }, 1000);
   }
 }
@@ -434,6 +630,7 @@ class MediaStreamsCardEditor extends HTMLElement {
           hide_when_empty: "Hide when nothing is playing",
           show_artwork: "Show artwork",
           show_progress: "Show progress",
+          history_hours: "History chart (hours, 0 to hide)",
         })[s.name] ?? s.name;
       this._form.schema = [
         { name: "title", selector: { text: {} } },
@@ -447,6 +644,7 @@ class MediaStreamsCardEditor extends HTMLElement {
             { name: "hide_when_empty", selector: { boolean: {} } },
           ],
         },
+        { name: "history_hours", selector: { number: { min: 0, max: 48, step: 1, mode: "box", unit_of_measurement: "h" } } },
       ];
       this._form.addEventListener("value-changed", (ev) => {
         const config = { ...ev.detail.value };
@@ -457,7 +655,7 @@ class MediaStreamsCardEditor extends HTMLElement {
       this.appendChild(this._form);
     }
     if (this._hass) this._form.hass = this._hass;
-    this._form.data = { title: "Now Playing", show_artwork: true, show_progress: true, hide_when_empty: false, ...this._config };
+    this._form.data = { title: "Now Playing", show_artwork: true, show_progress: true, hide_when_empty: false, history_hours: 6, ...this._config };
   }
 }
 

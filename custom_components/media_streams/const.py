@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Final
 
 DOMAIN: Final = "media_streams"
-VERSION: Final = "1.0.0"
+VERSION: Final = "1.1.1"
 
 CONF_SERVER_TYPE: Final = "server_type"
 CONF_GRACE_PERIOD: Final = "grace_period"
