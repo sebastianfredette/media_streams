@@ -5,14 +5,72 @@
     "Client": "Jellyfin Web",
     "DeviceName": "Firefox",
     "DeviceId": "dev1",
-    "PlayState": {"PositionTicks": 6000000000, "IsPaused": false, "PlayMethod": "Transcode"},
-    "TranscodingInfo": {"Bitrate": 8000000, "IsVideoDirect": false, "IsAudioDirect": true, "Width": 1280, "Height": 720},
+    "PlayState": {
+      "PositionTicks": 6000000000,
+      "IsPaused": false,
+      "PlayMethod": "Transcode",
+      "AudioStreamIndex": 1,
+      "SubtitleStreamIndex": 2
+    },
+    "TranscodingInfo": {
+      "Bitrate": 8000000,
+      "IsVideoDirect": false,
+      "IsAudioDirect": true,
+      "Width": 1280,
+      "Height": 720,
+      "VideoCodec": "h264",
+      "AudioCodec": "eac3",
+      "Container": "ts",
+      "HardwareAccelerationType": "qsv",
+      "TranscodeReasons": [
+        "VideoCodecNotSupported",
+        "SubtitleCodecNotSupported"
+      ]
+    },
     "NowPlayingItem": {
-      "Id": "ep1", "Name": "Pilot", "Type": "Episode", "MediaType": "Video",
-      "SeriesName": "The Show", "SeriesId": "series1", "SeriesPrimaryImageTag": "tag",
-      "ParentIndexNumber": 1, "IndexNumber": 2, "RunTimeTicks": 24000000000,
-      "MediaStreams": [{"Type": "Video", "Width": 1920, "Height": 1080, "BitRate": 10000000}]
-    }
+      "Id": "ep1",
+      "Name": "Pilot",
+      "Type": "Episode",
+      "MediaType": "Video",
+      "SeriesName": "The Show",
+      "SeriesId": "series1",
+      "SeriesPrimaryImageTag": "tag",
+      "ParentIndexNumber": 1,
+      "IndexNumber": 2,
+      "RunTimeTicks": 24000000000,
+      "MediaStreams": [
+        {
+          "Type": "Video",
+          "Index": 0,
+          "Codec": "hevc",
+          "Width": 1920,
+          "Height": 1080,
+          "BitRate": 10000000,
+          "VideoRange": "HDR",
+          "VideoRangeType": "HDR10"
+        },
+        {
+          "Type": "Audio",
+          "Index": 1,
+          "Codec": "eac3",
+          "Channels": 6,
+          "ChannelLayout": "5.1",
+          "Language": "eng",
+          "BitRate": 640000,
+          "IsDefault": true
+        },
+        {
+          "Type": "Subtitle",
+          "Index": 2,
+          "Codec": "PGSSUB",
+          "Language": "eng",
+          "DisplayTitle": "English (PGS)"
+        }
+      ],
+      "Container": "mkv"
+    },
+    "RemoteEndPoint": "8.8.4.4",
+    "ApplicationVersion": "10.11.2"
   },
   {
     "Id": "jf-session-starting",
@@ -20,12 +78,28 @@
     "Client": "Jellyfin Android TV",
     "DeviceName": "Living Room TV",
     "DeviceId": "dev2",
-    "PlayState": {"IsPaused": false},
+    "PlayState": {
+      "IsPaused": false
+    },
     "NowPlayingItem": {
-      "Id": "mov1", "Name": "A Movie", "Type": "Movie", "MediaType": "Video", "ProductionYear": 2024,
-      "RunTimeTicks": 72000000000, "ImageTags": {"Primary": "abc"},
-      "MediaStreams": [{"Type": "Video", "Width": 3840, "Height": 1600}]
-    }
+      "Id": "mov1",
+      "Name": "A Movie",
+      "Type": "Movie",
+      "MediaType": "Video",
+      "ProductionYear": 2024,
+      "RunTimeTicks": 72000000000,
+      "ImageTags": {
+        "Primary": "abc"
+      },
+      "MediaStreams": [
+        {
+          "Type": "Video",
+          "Width": 3840,
+          "Height": 1600
+        }
+      ]
+    },
+    "RemoteEndPoint": "192.168.1.40"
   },
   {
     "Id": "jf-session-music",
@@ -33,10 +107,20 @@
     "Client": "Finamp",
     "DeviceName": "Phone",
     "DeviceId": "dev3",
-    "PlayState": {"PositionTicks": 300000000, "IsPaused": true, "PlayMethod": "DirectPlay"},
+    "PlayState": {
+      "PositionTicks": 300000000,
+      "IsPaused": true,
+      "PlayMethod": "DirectPlay"
+    },
     "NowPlayingItem": {
-      "Id": "t1", "Name": "Song", "Type": "Audio", "MediaType": "Audio",
-      "AlbumArtist": "Band", "Album": "Record", "AlbumId": "alb1", "AlbumPrimaryImageTag": "x",
+      "Id": "t1",
+      "Name": "Song",
+      "Type": "Audio",
+      "MediaType": "Audio",
+      "AlbumArtist": "Band",
+      "Album": "Record",
+      "AlbumId": "alb1",
+      "AlbumPrimaryImageTag": "x",
       "RunTimeTicks": 2400000000
     }
   },

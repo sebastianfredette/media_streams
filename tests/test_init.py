@@ -43,6 +43,7 @@ def _plex(aioclient_mock: AiohttpClientMocker, metadata: list | None = None, **k
     elif metadata is not None:
         kwargs["json"] = {"MediaContainer": {"size": len(metadata), "Metadata": metadata}}
     aioclient_mock.get(f"{PLEX_URL}/status/sessions", **kwargs)
+    aioclient_mock.get(f"{PLEX_URL}/library/metadata/9", json=load("plex_metadata_9.json"))
 
 
 async def test_setup_and_sensors(

@@ -12,7 +12,8 @@ See what's playing on your **Plex** and **Jellyfin** servers: who's watching, wh
 - **Per server**: a stream count sensor (with the session list), a transcode count, and total bandwidth.
 - **Automation events**: `media_streams_session_started` and `media_streams_session_ended`.
 - **Dashboard card**:
-  - Artwork, smooth progress bars, and transcode and quality badges.
+  - Artwork, smooth progress bars, transcode and quality badges, and a Local/Remote marker.
+  - Click a stream for its playback details: why it's transcoding, source → output for video, audio and subtitles, bitrate, hardware or software transcoding, player and network.
   - A small chart of how many streams there were over the last few hours.
   - All your servers in one list.
   - Installed automatically, with a visual editor.
@@ -63,7 +64,21 @@ For a server named *Plex NAS*:
 
 Each entry in `sessions` has:
 
-`id`, `user`, `title`, `subtitle`, `media_type` (`movie`/`episode`/`track`/`live`/`video`/`other`), `state` (`playing`/`paused`/`buffering`), `position`, `duration`, `progress` (%), `device`, `client`, `method` (`direct_play`/`direct_stream`/`transcode`), `quality`, `bitrate` (kbit/s), `location` (Plex: `lan`/`wan`), `started`, `image`.
+`id`, `user`, `title`, `subtitle`, `media_type` (`movie`/`episode`/`track`/`live`/`video`/`other`), `state` (`playing`/`paused`/`buffering`), `position`, `duration`, `progress` (%), `device`, `client`, `method` (`direct_play`/`direct_stream`/`transcode`), `quality`, `bitrate` (kbit/s), `location` (`lan`/`wan`), `started`, `image`, `details`.
+
+`details` describes the stream itself:
+
+| Key | Example |
+| --- | --- |
+| `reasons` | `["HEVC video unsupported", "PGS subtitles burned in"]` |
+| `video` / `audio` / `subtitle` | `{"decision": "transcode", "source": "HEVC 4K HDR10", "output": "H.264 1080p"}`; `decision` is `direct`, `copy`, `transcode` or `burn` |
+| `container` | `{"source": "MKV", "output": "MPEG-TS"}` |
+| `source_bitrate` | Bitrate of the original file, kbit/s |
+| `hardware` | Transcoder, e.g. `Intel (QuickSync)` or `Software` |
+| `speed`, `throttled` | Plex transcoder speed |
+| `address`, `client_version` | Player IP and app version |
+
+Jellyfin reports its transcode reasons directly. Plex doesn't, so for Plex they are worked out from what changed (codec, channels, subtitles burned in, lower quality). For Jellyfin, `location` comes from the player's IP address: a private address counts as local.
 
 The session list is not written to the recorder database, so it won't bloat your history. The count is recorded.
 
@@ -90,7 +105,7 @@ history_hours: 6          # small chart of stream count over this many hours; 0 
 
 The history chart reads the stream count from Home Assistant's recorder and adds all shown servers together. It needs the recorder to keep those sensors, which it does by default.
 
-Clicking a stream opens the server sensor's details. Artwork is proxied through Home Assistant, so your server token never reaches the browser.
+Clicking a stream expands its playback details; the panel also links to the server sensor. Artwork is proxied through Home Assistant, so your server token never reaches the browser.
 
 ## Automation examples
 
@@ -129,6 +144,7 @@ Event data contains every session field listed above, plus `server`, `server_typ
 
 - **Jellyfin shows nothing / "invalid authentication"**: create a fresh API key under *Dashboard → API Keys*. User passwords don't work.
 - **Counts still feel jumpy**: raise the grace period in the integration options.
+- **Plex shows the owner instead of a Plex Home profile**: Plex itself credits some playback to the owner account (Plexamp is a known case). Check Plex's own Dashboard: if it shows the owner too, the integration can only show what Plex reports.
 - **Two Jellyfin streams from one browser show as one**: Jellyfin keeps one session per device, and every tab in a browser counts as the same device. Its own dashboard shows the same thing. Streams on different devices or browsers are counted separately.
 - **Card not found after updating**: hard-refresh the browser, and make sure the old `/local/community/media-streams-card/...` resource is removed.
 - Download diagnostics from the integration page (tokens are redacted) when opening an issue.
