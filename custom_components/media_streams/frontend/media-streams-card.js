@@ -2,7 +2,7 @@
  * Media Streams card for Home Assistant.
  * Served and registered automatically by the media_streams integration.
  */
-const CARD_VERSION = "1.2.0";
+const CARD_VERSION = "1.2.1";
 
 const TYPE_ICONS = {
   movie: "mdi:movie-open-outline",
@@ -52,6 +52,9 @@ const setText = (node, text) => {
 const STYLE = `
   :host { display: block; }
   [hidden] { display: none !important; }
+  /* ha-icon is inline and its SVG is vertical-align: middle, so on a text line it
+     sits below centre. As a flex box it has no line box and centres cleanly. */
+  ha-icon { display: inline-flex; align-items: center; justify-content: center; line-height: 0; }
   ha-card { overflow: hidden; }
   .header {
     display: flex; align-items: center; gap: 12px;
@@ -148,9 +151,9 @@ const STYLE = `
   :host(.no-art) .row { grid-template-columns: 1fr; }
 
   .body { min-width: 0; display: flex; flex-direction: column; gap: 2px; justify-content: center; }
-  .line1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .line1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
   .name {
-    flex: 1; min-width: 0; font-weight: 500; color: var(--primary-text-color);
+    flex: 1 1 8em; min-width: 0; font-weight: 500; color: var(--primary-text-color);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .sub, .who {
@@ -165,7 +168,7 @@ const STYLE = `
   .who .loc ha-icon { --mdc-icon-size: 14px; width: 14px; height: 14px; }
   .who .loc.wan { color: var(--primary-color); }
 
-  .badges { display: flex; gap: 4px; flex-shrink: 0; }
+  .badges { display: flex; gap: 4px; flex-shrink: 0; align-self: center; }
   .badge {
     font-size: 0.7rem; font-weight: 600; line-height: 1; letter-spacing: 0.02em;
     padding: 3px 6px; border-radius: 6px; white-space: nowrap;
