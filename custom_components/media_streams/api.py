@@ -11,6 +11,7 @@ from urllib.parse import quote
 import aiohttp
 
 from .const import REQUEST_TIMEOUT, SERVER_TYPE_JELLYFIN, SERVER_TYPE_PLEX, VERSION
+from .stream_info import jellyfin_details, location, plex_details
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ class Session:
     quality: str | None = None
     bitrate: int | None = None  # kbit/s
     location: str | None = None  # lan, wan
+    details: dict[str, Any] = field(default_factory=dict)  # see stream_info.py
     # Server-side paths of the artwork, best first; never exposed, they are proxied.
     image_paths: list[str] = field(default_factory=list, repr=False)
 
@@ -258,6 +260,7 @@ class JellyfinClient(MediaServerClient):
 
         ticks = item.get("RunTimeTicks")
         pos_ticks = play.get("PositionTicks")
+        details = jellyfin_details(raw, method)
         return Session(
             id=raw.get("Id") or f"{raw.get('DeviceId')}-{item.get('Id')}",
             user=raw.get("UserName") or "Unknown",
@@ -272,6 +275,8 @@ class JellyfinClient(MediaServerClient):
             method=method,
             quality=_resolution_label(width, height) if media_type != "track" else None,
             bitrate=round(bitrate / 1000) if bitrate else None,
+            location=location(raw.get("RemoteEndPoint")),
+            details=details,
             image_paths=image_paths,
         )
 
@@ -280,6 +285,12 @@ class PlexClient(MediaServerClient):
     """Plex Media Server."""
 
     server_type = SERVER_TYPE_PLEX
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialise the client."""
+        super().__init__(*args, **kwargs)
+        # (ratingKey, media id) -> original media, for transcode source details.
+        self._source_cache: dict[tuple[str, str], dict[str, Any] | None] = {}
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -310,10 +321,38 @@ class PlexClient(MediaServerClient):
         container = data.get("MediaContainer") if isinstance(data, dict) else None
         if container is None:
             raise MediaServerError("Unexpected response from /status/sessions")
-        return [self._parse(raw) for raw in container.get("Metadata") or []]
+        sessions = []
+        for raw in container.get("Metadata") or []:
+            source = await self._source_media(raw) if raw.get("TranscodeSession") else None
+            sessions.append(self._parse(raw, source))
+        return sessions
+
+    async def _source_media(self, raw: dict[str, Any]) -> dict[str, Any] | None:
+        """The library item's original media, because a transcode's session shows the output."""
+        rating_key = raw.get("ratingKey")
+        if not rating_key:
+            return None
+        media_id = str(next(iter(raw.get("Media") or []), {}).get("id", ""))
+        key = (str(rating_key), media_id)
+        if key in self._source_cache:
+            return self._source_cache[key]
+        media = None
+        try:
+            data = await self._request(f"/library/metadata/{rating_key}")
+            items = (data.get("MediaContainer") or {}).get("Metadata") or [{}]
+            media_list = items[0].get("Media") or []
+            media = next((m for m in media_list if str(m.get("id")) == media_id), None) or (
+                media_list[0] if media_list else None
+            )
+        except MediaServerError as err:
+            _LOGGER.debug("No source details for %s: %s", rating_key, err)
+        if len(self._source_cache) > 128:
+            self._source_cache.clear()
+        self._source_cache[key] = media
+        return media
 
     @staticmethod
-    def _parse(raw: dict[str, Any]) -> Session:
+    def _parse(raw: dict[str, Any], source_media: dict[str, Any] | None = None) -> Session:
         player: dict[str, Any] = raw.get("Player") or {}
         session: dict[str, Any] = raw.get("Session") or {}
         transcode: dict[str, Any] = raw.get("TranscodeSession") or {}
@@ -392,7 +431,8 @@ class PlexClient(MediaServerClient):
             method=method,
             quality=quality,
             bitrate=int(bandwidth) if bandwidth else None,
-            location=session.get("location"),
+            location=session.get("location") or ("lan" if player.get("local") else None),
+            details=plex_details(raw, method, source_media),
             image_paths=image_paths,
         )
 

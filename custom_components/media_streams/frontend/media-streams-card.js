@@ -2,7 +2,7 @@
  * Media Streams card for Home Assistant.
  * Served and registered automatically by the media_streams integration.
  */
-const CARD_VERSION = "1.1.2";
+const CARD_VERSION = "1.2.0";
 
 const TYPE_ICONS = {
   movie: "mdi:movie-open-outline",
@@ -28,6 +28,13 @@ const fmtTime = (secs) => {
   const s = String(secs % 60).padStart(2, "0");
   return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
 };
+
+const esc = (v) =>
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+const fmtRate = (kbps) => (kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbps` : `${kbps} kbps`);
+
+const DECISION_LABELS = { direct: "Direct", copy: "Copy", transcode: "Transcode", burn: "Burned in" };
 
 const el = (tag, cls, parent) => {
   const node = document.createElement(tag);
@@ -67,12 +74,56 @@ const STYLE = `
   .empty ha-icon { --mdc-icon-size: 20px; opacity: 0.7; }
   .warning { padding: 4px 16px 16px; color: var(--warning-color, #ffa600); font-size: 0.9rem; }
 
+  .item { border-radius: 12px; transition: background-color 150ms ease; }
+  .item.open { background: var(--secondary-background-color, rgba(127,127,127,0.08)); }
   .row {
     display: grid; grid-template-columns: auto 1fr; gap: 12px;
     padding: 8px; border-radius: 12px; cursor: pointer;
     transition: background-color 120ms ease;
   }
-  .row:hover { background: var(--secondary-background-color, rgba(127,127,127,0.08)); }
+  .item:not(.open) .row:hover { background: var(--secondary-background-color, rgba(127,127,127,0.08)); }
+
+  /* Playback details, expanded in place under a stream. */
+  .details { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 220ms ease; }
+  .item.open .details { grid-template-rows: 1fr; }
+  .details-inner { overflow: hidden; min-height: 0; }
+  .dl {
+    display: grid; grid-template-columns: max-content 1fr; gap: 7px 14px; margin: 0;
+    padding: 2px 12px 12px 72px; font-size: 0.82rem; line-height: 1.35;
+  }
+  :host(.no-art) .dl { padding-left: 12px; }
+  .dl dt { color: var(--secondary-text-color); }
+  .dl dd { margin: 0; min-width: 0; color: var(--primary-text-color); overflow-wrap: anywhere; }
+  .dl .muted { color: var(--secondary-text-color); }
+  .dl .arrow { color: var(--secondary-text-color); margin: 0 5px; }
+  .dl .out { font-weight: 600; }
+  .tag {
+    display: inline-block; font-size: 0.68rem; font-weight: 600; line-height: 1;
+    padding: 3px 6px; border-radius: 5px; margin-left: 6px; vertical-align: 1px;
+    color: var(--secondary-text-color);
+    background: color-mix(in srgb, var(--secondary-text-color) 14%, transparent);
+  }
+  .tag.transcode, .tag.burn {
+    color: var(--warning-color, #ffa600);
+    background: color-mix(in srgb, var(--warning-color, #ffa600) 16%, transparent);
+  }
+  .tag.direct_play, .tag.direct {
+    color: var(--success-color, #43a047);
+    background: color-mix(in srgb, var(--success-color, #43a047) 14%, transparent);
+  }
+  .tag:first-child { margin-left: 0; }
+  .reasons { display: flex; flex-wrap: wrap; gap: 4px; }
+  .reason {
+    font-size: 0.76rem; padding: 3px 9px; border-radius: 8px;
+    color: var(--warning-color, #ffa600);
+    background: color-mix(in srgb, var(--warning-color, #ffa600) 13%, transparent);
+  }
+  .more {
+    grid-column: 1 / -1; justify-self: start; margin-top: 2px; padding: 0;
+    background: none; border: 0; cursor: pointer; font: inherit; font-size: 0.78rem;
+    color: var(--primary-color);
+  }
+  .more:hover { text-decoration: underline; }
   .row:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
   .row.paused .art { filter: grayscale(0.6) brightness(0.85); }
 
@@ -110,6 +161,9 @@ const STYLE = `
   .who .user { color: var(--primary-text-color); font-weight: 500; }
   .who .dot { opacity: 0.5; }
   .who .rest { overflow: hidden; text-overflow: ellipsis; }
+  .who .loc { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
+  .who .loc ha-icon { --mdc-icon-size: 14px; width: 14px; height: 14px; }
+  .who .loc.wan { color: var(--primary-color); }
 
   .badges { display: flex; gap: 4px; flex-shrink: 0; }
   .badge {
@@ -187,6 +241,7 @@ class MediaStreamsCard extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     this._rows = new Map();
+    this._open = new Set();
     this._states = [];
     this._sessions = [];
     this._timer = null;
@@ -352,8 +407,9 @@ class MediaStreamsCard extends HTMLElement {
     const keep = new Set(sessions.map((s) => s._key));
     for (const [key, row] of this._rows) {
       if (!keep.has(key)) {
-        row.root.remove();
+        row.item.remove();
         this._rows.delete(key);
+        this._open.delete(key);
       }
     }
     sessions.forEach((s, index) => {
@@ -363,8 +419,8 @@ class MediaStreamsCard extends HTMLElement {
         this._rows.set(s._key, row);
       }
       this._updateRow(row, s, multiServer);
-      if (this._list.children[index] !== row.root) {
-        this._list.insertBefore(row.root, this._list.children[index] ?? null);
+      if (this._list.children[index] !== row.item) {
+        this._list.insertBefore(row.item, this._list.children[index] ?? null);
       }
     });
 
@@ -487,9 +543,11 @@ class MediaStreamsCard extends HTMLElement {
   }
 
   _createRow(s) {
-    const root = el("div", "row");
+    const item = el("div", "item");
+    const root = el("div", "row", item);
     root.tabIndex = 0;
     root.setAttribute("role", "button");
+    root.setAttribute("aria-expanded", "false");
     const art = el("div", "art", root);
     const icon = el("ha-icon", null, art);
     const img = el("img", null, art);
@@ -513,6 +571,11 @@ class MediaStreamsCard extends HTMLElement {
     const sub = el("div", "sub", body);
     const who = el("div", "who", body);
     const user = el("span", "user", who);
+    const locDot = el("span", "dot", who);
+    locDot.textContent = "·";
+    const loc = el("span", "loc", who);
+    const locIcon = el("ha-icon", null, loc);
+    const locText = el("span", null, loc);
     const dot = el("span", "dot", who);
     dot.textContent = "·";
     const rest = el("span", "rest", who);
@@ -521,15 +584,90 @@ class MediaStreamsCard extends HTMLElement {
     const fill = el("div", "fill", bar);
     const time = el("span", "time", progress);
 
-    const row = { root, icon, img, stateIcon, name, quality, method, server, sub, user, dot, rest, progress, fill, time, session: s };
-    const open = () => {
+    const details = el("div", "details", item);
+    const inner = el("div", "details-inner", details);
+
+    const row = { item, root, icon, img, stateIcon, name, quality, method, server, sub, user, locDot, loc, locIcon, locText, dot, rest, progress, fill, time, inner, session: s };
+    const toggle = () => {
+      const open = !this._open.has(row.session._key);
+      if (open) this._open.add(row.session._key);
+      else this._open.delete(row.session._key);
+      this._applyOpen(row);
+    };
+    root.addEventListener("click", toggle);
+    root.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggle()));
+    inner.addEventListener("click", (e) => {
+      if (!e.target.closest(".more")) return;
       const ev = new Event("hass-more-info", { bubbles: true, composed: true });
       ev.detail = { entityId: row.session._entity };
       this.dispatchEvent(ev);
-    };
-    root.addEventListener("click", open);
-    root.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), open()));
+    });
     return row;
+  }
+
+  _applyOpen(row) {
+    const open = this._open.has(row.session._key);
+    row.item.classList.toggle("open", open);
+    row.root.setAttribute("aria-expanded", String(open));
+    if (open) this._renderDetails(row);
+  }
+
+  /** The expanded panel: what's being sent, and why it's transcoded. */
+  _renderDetails(row) {
+    const s = row.session;
+    const d = s.details || {};
+    const items = [];
+    const add = (label, html) => html && items.push(`<dt>${esc(label)}</dt><dd>${html}</dd>`);
+
+    const meta = [];
+    if (d.hardware) meta.push(esc(d.hardware));
+    if (d.speed != null) meta.push(`${esc(d.speed)}×`);
+    if (d.throttled) meta.push("throttled");
+    add(
+      "Playback",
+      `<span class="tag ${esc(s.method)}">${esc(METHOD_LABELS[s.method] || s.method)}</span>` +
+        (meta.length ? ` <span class="muted">${meta.join(" · ")}</span>` : "")
+    );
+    if (d.reasons?.length) {
+      add("Why", `<div class="reasons">${d.reasons.map((r) => `<span class="reason">${esc(r)}</span>`).join("")}</div>`);
+    }
+    const track = (t) => {
+      if (!t) return "";
+      const tag = `<span class="tag ${esc(t.decision)}">${esc(DECISION_LABELS[t.decision] || t.decision)}</span>`;
+      if (t.decision === "transcode" && t.output) {
+        // The arrow and bold output already say "transcoded"; no tag needed.
+        return `${esc(t.source || "?")}<span class="arrow">→</span><span class="out">${esc(t.output)}</span>`;
+      }
+      return `${esc(t.source)}${tag}`;
+    };
+    add("Video", track(d.video));
+    add("Audio", track(d.audio));
+    add("Subtitles", track(d.subtitle));
+    if (d.container) {
+      const c = d.container;
+      add(
+        "Container",
+        c.output && c.output !== c.source
+          ? `${esc(c.source || "?")}<span class="arrow">→</span><span class="out">${esc(c.output)}</span>`
+          : esc(c.source || c.output)
+      );
+    }
+    if (s.bitrate) {
+      const src = d.source_bitrate && d.source_bitrate !== s.bitrate ? ` <span class="muted">of ${fmtRate(d.source_bitrate)} source</span>` : "";
+      add("Bitrate", `${fmtRate(s.bitrate)}${src}`);
+    }
+    add("Player", esc([s.device, s.client, d.client_version ? `v${d.client_version}` : null].filter(Boolean).join(" · ")));
+    const where = s.location === "wan" ? "Remote" : s.location === "lan" ? "Local network" : null;
+    add("Network", esc([where, d.address].filter(Boolean).join(" · ")));
+    if (s.started) {
+      const started = new Date(s.started);
+      if (!isNaN(started)) add("Started", esc(started.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })));
+    }
+    const html = `<dl class="dl">${items.join("")}<button class="more" type="button">Server sensor details</button></dl>`;
+    if (row.detailsHtml !== html) {
+      row.inner.innerHTML = html;
+      row.detailsHtml = html;
+    }
   }
 
   _updateRow(row, s, multiServer) {
@@ -557,9 +695,16 @@ class MediaStreamsCard extends HTMLElement {
     setText(row.sub, s.subtitle);
     setText(row.user, s.user);
     const device = [s.device, s.client && s.client !== s.device ? s.client : null].filter(Boolean).join(" · ");
-    const extra = [device, s.state === "buffering" ? "Buffering…" : null, s.location === "wan" ? "Remote" : null]
-      .filter(Boolean)
-      .join(" · ");
+    const extra = [device, s.state === "buffering" ? "Buffering…" : null].filter(Boolean).join(" · ");
+    // Local or remote, right after the user so it never gets cut off.
+    const remote = s.location === "wan";
+    row.loc.hidden = row.locDot.hidden = !s.location;
+    if (s.location) {
+      const icon = remote ? "mdi:earth" : "mdi:home-outline";
+      if (row.locIcon.icon !== icon) row.locIcon.icon = icon;
+      setText(row.locText, remote ? "Remote" : "Local");
+      row.loc.className = `loc ${remote ? "wan" : "lan"}`;
+    }
     setText(row.rest, extra);
     row.dot.hidden = !extra;
 
@@ -569,6 +714,7 @@ class MediaStreamsCard extends HTMLElement {
     row.method.title = METHOD_LABELS[s.method] || "";
     setText(row.server, multiServer ? SERVER_LABELS[s._server] || s._server : "");
     row.progress.hidden = !this._config.show_progress || !s.duration || s.media_type === "live";
+    this._applyOpen(row);
   }
 
   /** Advance progress bars between polls so they move smoothly. */

@@ -3,31 +3,164 @@
     "size": 3,
     "Metadata": [
       {
-        "sessionKey": "12", "type": "episode", "title": "Pilot", "grandparentTitle": "The Show",
-        "parentIndex": 1, "index": 2, "duration": 2400000, "viewOffset": 600000,
-        "thumb": "/library/metadata/5/thumb/1", "grandparentThumb": "/library/metadata/3/thumb/1",
-        "User": {"title": "alex"},
-        "Player": {"title": "Living Room", "product": "Plex for Apple TV", "state": "playing"},
-        "Session": {"id": "plex-a", "bandwidth": 21000, "location": "lan"},
-        "Media": [{"videoResolution": "1080", "bitrate": 20000, "selected": true}]
+        "sessionKey": "12",
+        "type": "episode",
+        "title": "Pilot",
+        "grandparentTitle": "The Show",
+        "parentIndex": 1,
+        "index": 2,
+        "duration": 2400000,
+        "viewOffset": 600000,
+        "thumb": "/library/metadata/5/thumb/1",
+        "grandparentThumb": "/library/metadata/3/thumb/1",
+        "User": {
+          "title": "alex"
+        },
+        "Player": {
+          "title": "Living Room",
+          "product": "Plex for Apple TV",
+          "state": "playing",
+          "address": "192.168.1.20",
+          "local": true,
+          "version": "8.39"
+        },
+        "Session": {
+          "id": "plex-a",
+          "bandwidth": 21000,
+          "location": "lan"
+        },
+        "Media": [
+          {
+            "videoResolution": "1080",
+            "bitrate": 20000,
+            "selected": true,
+            "container": "mkv",
+            "videoCodec": "h264",
+            "audioCodec": "eac3",
+            "audioChannels": 6,
+            "height": 1080,
+            "width": 1920,
+            "Part": [
+              {
+                "Stream": [
+                  {
+                    "streamType": 1,
+                    "codec": "h264"
+                  },
+                  {
+                    "streamType": 2,
+                    "codec": "eac3",
+                    "channels": 6,
+                    "languageCode": "eng"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       {
-        "sessionKey": "13", "type": "movie", "title": "A Movie", "year": 2024,
-        "duration": 7200000, "viewOffset": 60000, "thumb": "/library/metadata/9/thumb/1",
-        "User": {"title": "sam"},
-        "Player": {"title": "Phone", "product": "Plex for iOS", "state": "buffering"},
-        "Session": {"id": "plex-b", "bandwidth": 4000, "location": "wan"},
-        "TranscodeSession": {"videoDecision": "transcode", "audioDecision": "copy", "width": 1280, "height": 720},
-        "Media": [{"videoResolution": "4k", "bitrate": 60000}]
+        "sessionKey": "13",
+        "type": "movie",
+        "title": "A Movie",
+        "year": 2024,
+        "duration": 7200000,
+        "viewOffset": 60000,
+        "thumb": "/library/metadata/9/thumb/1",
+        "User": {
+          "title": "sam"
+        },
+        "Player": {
+          "title": "Phone",
+          "product": "Plex for iOS",
+          "state": "buffering",
+          "address": "198.51.100.9",
+          "version": "8.39",
+          "local": false
+        },
+        "Session": {
+          "id": "plex-b",
+          "bandwidth": 4000,
+          "location": "wan"
+        },
+        "TranscodeSession": {
+          "videoDecision": "transcode",
+          "audioDecision": "transcode",
+          "width": 1280,
+          "height": 720,
+          "subtitleDecision": "burn",
+          "sourceVideoCodec": "hevc",
+          "sourceAudioCodec": "truehd",
+          "videoCodec": "h264",
+          "audioCodec": "aac",
+          "audioChannels": 2,
+          "container": "mpegts",
+          "speed": "1.4",
+          "throttled": false,
+          "transcodeHwEncodingTitle": "Intel (QuickSync)"
+        },
+        "Media": [
+          {
+            "id": "77",
+            "videoResolution": "720",
+            "bitrate": 4000,
+            "container": "mpegts",
+            "videoCodec": "h264",
+            "audioCodec": "aac",
+            "audioChannels": 2,
+            "Part": [
+              {
+                "Stream": [
+                  {
+                    "streamType": 1,
+                    "codec": "h264",
+                    "decision": "transcode"
+                  },
+                  {
+                    "streamType": 2,
+                    "codec": "aac",
+                    "decision": "transcode"
+                  },
+                  {
+                    "streamType": 3,
+                    "codec": "pgs",
+                    "displayTitle": "English (PGS)",
+                    "decision": "burn"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "ratingKey": "9"
       },
       {
-        "sessionKey": "14", "type": "track", "title": "Song", "grandparentTitle": "Band",
-        "parentTitle": "Record", "duration": 240000, "viewOffset": 30000,
+        "sessionKey": "14",
+        "type": "track",
+        "title": "Song",
+        "grandparentTitle": "Band",
+        "parentTitle": "Record",
+        "duration": 240000,
+        "viewOffset": 30000,
         "parentThumb": "/library/metadata/20/thumb/1",
-        "User": {"title": "alex"},
-        "Player": {"title": "Plexamp", "product": "Plexamp", "state": "paused"},
-        "Session": {"id": "plex-c", "bandwidth": 320, "location": "lan"},
-        "Media": [{"bitrate": 320}]
+        "User": {
+          "title": "alex"
+        },
+        "Player": {
+          "title": "Plexamp",
+          "product": "Plexamp",
+          "state": "paused"
+        },
+        "Session": {
+          "id": "plex-c",
+          "bandwidth": 320,
+          "location": "lan"
+        },
+        "Media": [
+          {
+            "bitrate": 320
+          }
+        ]
       }
     ]
   }

@@ -1,0 +1,48 @@
+{
+  "MediaContainer": {
+    "Metadata": [
+      {
+        "ratingKey": "9",
+        "Media": [
+          {
+            "id": "77",
+            "videoResolution": "4k",
+            "bitrate": 60000,
+            "container": "mkv",
+            "videoCodec": "hevc",
+            "audioCodec": "truehd",
+            "audioChannels": 8,
+            "height": 2160,
+            "width": 3840,
+            "Part": [
+              {
+                "Stream": [
+                  {
+                    "streamType": 1,
+                    "codec": "hevc",
+                    "colorTrc": "smpte2084",
+                    "height": 2160,
+                    "width": 3840
+                  },
+                  {
+                    "streamType": 2,
+                    "codec": "truehd",
+                    "channels": 8,
+                    "languageCode": "eng",
+                    "selected": true
+                  },
+                  {
+                    "streamType": 3,
+                    "codec": "pgs",
+                    "displayTitle": "English (PGS)",
+                    "selected": true
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
