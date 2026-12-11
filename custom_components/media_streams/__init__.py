@@ -75,8 +75,8 @@ async def _async_options_updated(hass: HomeAssistant, entry: MediaStreamsConfigE
 class ArtworkView(HomeAssistantView):
     """Proxy artwork for active sessions, so the server token never reaches the browser.
 
-    Only artwork of sessions that are playing right now can be fetched, and only
-    with the per-entry token that is published in the sensor attributes.
+    Only artwork the integration has handed out for a session can be fetched, and
+    only with the per-entry token that is published in the sensor attributes.
     """
 
     url = ART_URL
@@ -87,7 +87,7 @@ class ArtworkView(HomeAssistantView):
         """Initialise the view."""
         self.hass = hass
 
-    async def get(self, request: web.Request, entry_id: str, session_id: str) -> web.Response:
+    async def get(self, request: web.Request, entry_id: str, key: str) -> web.Response:
         """Return the artwork."""
         entry = self.hass.config_entries.async_get_entry(entry_id)
         if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
@@ -96,11 +96,11 @@ class ArtworkView(HomeAssistantView):
         token = request.query.get("token", "")
         if not hmac.compare_digest(token, coordinator.art_token):
             return web.Response(status=403)
-        session = coordinator.find_session(session_id)
-        if session is None or not session.image_paths:
+        paths = coordinator.art_paths(key)
+        if not paths:
             return web.Response(status=404)
         # Try each candidate (e.g. series poster, then the episode's own image).
-        for path in session.image_paths:
+        for path in paths:
             try:
                 content_type, body = await coordinator.client.async_get_image(path)
             except MediaServerError as err:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import hashlib
@@ -17,6 +18,7 @@ from homeassistant.util import dt as dt_util
 
 from .api import MediaServerAuthError, MediaServerClient, MediaServerError, Session
 from .const import (
+    ART_CACHE_SIZE,
     ART_URL,
     CONF_GRACE_PERIOD,
     CONF_SERVER_TYPE,
@@ -99,6 +101,10 @@ class MediaStreamsCoordinator(DataUpdateCoordinator[StreamsData]):
         # Lets the frontend load artwork without exposing the server token.
         self.art_token = secrets.token_urlsafe(24)
         self._tracked: dict[str, TrackedSession] = {}
+        # Artwork key -> server paths. URLs name the image, not the session, so a
+        # session that switches item between render and fetch can't serve (and get
+        # cached under) the wrong picture.
+        self._art: OrderedDict[str, list[str]] = OrderedDict()
         self._failures = 0
         self._first_poll = True
 
@@ -160,12 +166,15 @@ class MediaStreamsCoordinator(DataUpdateCoordinator[StreamsData]):
 
     def art_url(self, session: Session) -> str | None:
         """URL the frontend can load the session's artwork from."""
-        if not session.image_path:
+        if not session.image_paths:
             return None
-        url = ART_URL.format(entry_id=self.config_entry.entry_id, session_id=session.id)
-        # The image path changes with the item, which busts the browser cache.
-        version = hashlib.sha1(session.image_path.encode()).hexdigest()[:10]
-        return f"{url}?token={self.art_token}&v={version}"
+        key = hashlib.sha1("\n".join(session.image_paths).encode()).hexdigest()[:16]
+        self._art[key] = list(session.image_paths)
+        self._art.move_to_end(key)
+        while len(self._art) > ART_CACHE_SIZE:
+            self._art.popitem(last=False)
+        url = ART_URL.format(entry_id=self.config_entry.entry_id, key=key)
+        return f"{url}?token={self.art_token}"
 
     def session_attributes(self, tracked: TrackedSession) -> dict[str, Any]:
         """Session as exposed in attributes and events."""
@@ -177,7 +186,6 @@ class MediaStreamsCoordinator(DataUpdateCoordinator[StreamsData]):
             "image": self.art_url(tracked.session),
         }
 
-    def find_session(self, session_id: str) -> Session | None:
-        """Look up a currently tracked session."""
-        tracked = self._tracked.get(session_id)
-        return tracked.session if tracked else None
+    def art_paths(self, key: str) -> list[str] | None:
+        """Server paths for an artwork key handed out by art_url."""
+        return self._art.get(key)

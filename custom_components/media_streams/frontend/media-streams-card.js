@@ -2,7 +2,7 @@
  * Media Streams card for Home Assistant.
  * Served and registered automatically by the media_streams integration.
  */
-const CARD_VERSION = "1.1.1";
+const CARD_VERSION = "1.1.2";
 
 const TYPE_ICONS = {
   movie: "mdi:movie-open-outline",

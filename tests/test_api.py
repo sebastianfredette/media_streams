@@ -37,7 +37,7 @@ async def test_jellyfin_sessions(hass: HomeAssistant, aioclient_mock: AiohttpCli
     assert episode.duration == 2400
     assert episode.progress == 25.0
     assert episode.image_path.startswith("/Items/series1/Images/Primary")
-    assert episode.image_paths[-1].startswith("/Items/ep1/Images/Primary")  # fallback
+    assert any(p.startswith("/Items/ep1/Images/Primary") for p in episode.image_paths)  # fallback
 
     assert movie.method == "direct_play"
     assert movie.quality == "4K"

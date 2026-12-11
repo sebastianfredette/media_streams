@@ -129,6 +129,7 @@ Event data contains every session field listed above, plus `server`, `server_typ
 
 - **Jellyfin shows nothing / "invalid authentication"**: create a fresh API key under *Dashboard → API Keys*. User passwords don't work.
 - **Counts still feel jumpy**: raise the grace period in the integration options.
+- **Two Jellyfin streams from one browser show as one**: Jellyfin keeps one session per device, and every tab in a browser counts as the same device. Its own dashboard shows the same thing. Streams on different devices or browsers are counted separately.
 - **Card not found after updating**: hard-refresh the browser, and make sure the old `/local/community/media-streams-card/...` resource is removed.
 - Download diagnostics from the integration page (tokens are redacted) when opening an issue.
 
