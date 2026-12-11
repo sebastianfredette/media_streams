@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import voluptuous as vol
+
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
 from homeassistant.const import CONF_SCAN_INTERVAL, CONF_TOKEN, CONF_URL, CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant
@@ -164,3 +166,46 @@ async def test_options(
     await hass.async_block_till_done()
     assert plex_entry.options == {CONF_SCAN_INTERVAL: 30, CONF_GRACE_PERIOD: 0}
     assert plex_entry.runtime_data.update_interval.total_seconds() == 30
+
+
+async def test_token_header_injection_rejected(hass: HomeAssistant) -> None:
+    """A token with a line break (header injection) or quote is refused, untrimmed tokens are cleaned."""
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "jellyfin"})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"],
+        {CONF_URL: JELLYFIN_URL, CONF_TOKEN: 'abc"\r\nX-Evil: 1', CONF_VERIFY_SSL: True},
+    )
+    assert result["errors"] == {"base": "invalid_auth"}
+
+
+async def test_token_is_trimmed(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    """Whitespace from copy-paste is removed before saving."""
+    aioclient_mock.get(f"{JELLYFIN_URL}/System/Info", json=JF_INFO)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "jellyfin"})
+    with _no_setup():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_URL: JELLYFIN_URL, CONF_TOKEN: "  key \n", CONF_VERIFY_SSL: True}
+        )
+    assert result["data"][CONF_TOKEN] == "key"
+
+
+async def test_reconfigure_keeps_token_and_never_sends_it(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, plex_entry: MockConfigEntry
+) -> None:
+    """The saved token isn't a form default (defaults reach the browser); blank keeps it."""
+    plex_entry.add_to_hass(hass)
+    aioclient_mock.get("http://nas:32400/", json=PLEX_ROOT)
+    aioclient_mock.get("http://nas:32400/status/sessions", json={"MediaContainer": {"size": 0}})
+    result = await plex_entry.start_reconfigure_flow(hass)
+    token_field = next(k for k in result["data_schema"].schema if k == CONF_TOKEN)
+    assert token_field.default is vol.UNDEFINED
+    assert "plex-token" not in str(result["data_schema"].schema)
+    with _no_setup():
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_URL: "nas", CONF_VERIFY_SSL: True}
+        )
+    assert result["reason"] == "reconfigure_successful"
+    assert plex_entry.data[CONF_TOKEN] == "plex-token"
+    assert plex_entry.data[CONF_URL] == "http://nas:32400"

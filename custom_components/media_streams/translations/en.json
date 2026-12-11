@@ -48,6 +48,9 @@
           "url": "Server address",
           "token": "Token / API key",
           "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "token": "Leave blank to keep the current one."
         }
       }
     },
@@ -83,9 +86,15 @@
   },
   "entity": {
     "sensor": {
-      "streams": { "name": "Streams" },
-      "transcoding": { "name": "Transcoding" },
-      "bandwidth": { "name": "Bandwidth" }
+      "streams": {
+        "name": "Streams"
+      },
+      "transcoding": {
+        "name": "Transcoding"
+      },
+      "bandwidth": {
+        "name": "Bandwidth"
+      }
     }
   },
   "issues": {
