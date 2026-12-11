@@ -97,17 +97,34 @@ class ArtworkView(HomeAssistantView):
         if not hmac.compare_digest(token, coordinator.art_token):
             return web.Response(status=403)
         session = coordinator.find_session(session_id)
-        if session is None or not session.image_path:
+        if session is None or not session.image_paths:
             return web.Response(status=404)
-        try:
-            content_type, body = await coordinator.client.async_get_image(session.image_path)
-        except MediaServerError as err:
-            _LOGGER.debug("Artwork fetch failed: %s", err)
-            return web.Response(status=502)
-        if not content_type.startswith("image/"):
-            return web.Response(status=502)
-        return web.Response(
-            body=body,
-            content_type=content_type,
-            headers={"Cache-Control": "private, max-age=86400"},
-        )
+        # Try each candidate (e.g. series poster, then the episode's own image).
+        for path in session.image_paths:
+            try:
+                content_type, body = await coordinator.client.async_get_image(path)
+            except MediaServerError as err:
+                _log_art_failure(path, str(err))
+                continue
+            if not content_type.startswith("image/"):
+                _log_art_failure(path, f"server returned {content_type}, not an image")
+                continue
+            return web.Response(
+                body=body,
+                content_type=content_type,
+                headers={"Cache-Control": "private, max-age=86400"},
+            )
+        return web.Response(status=404)
+
+
+_logged_art_failures: set[str] = set()
+
+
+def _log_art_failure(path: str, reason: str) -> None:
+    """Log each failing artwork path once, so problems are visible without spamming."""
+    if path in _logged_art_failures:
+        _LOGGER.debug("Artwork fetch failed for %s: %s", path, reason)
+        return
+    if len(_logged_art_failures) < 200:
+        _logged_art_failures.add(path)
+    _LOGGER.warning("Could not fetch artwork %s: %s", path, reason)
