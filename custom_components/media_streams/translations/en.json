@@ -1,0 +1,101 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Which media server?",
+        "menu_options": {
+          "plex": "Plex",
+          "jellyfin": "Jellyfin"
+        }
+      },
+      "plex": {
+        "title": "Connect to Plex",
+        "description": "Plex listens on port {default_port} unless you changed it.",
+        "data": {
+          "url": "Server address",
+          "token": "Plex token",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "url": "For example 192.168.1.10 or https://plex.example.com:32400",
+          "token": "Your X-Plex-Token. In Plex Web, open any item, choose Get Info → View XML, and copy the X-Plex-Token value from the address bar."
+        }
+      },
+      "jellyfin": {
+        "title": "Connect to Jellyfin",
+        "description": "Jellyfin listens on port {default_port} unless you changed it.",
+        "data": {
+          "url": "Server address",
+          "token": "API key",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "url": "For example 192.168.1.10 or https://jellyfin.example.com",
+          "token": "Create one under Dashboard → API Keys."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate {name}",
+        "description": "The server no longer accepts the saved token. Enter a new one.",
+        "data": {
+          "token": "Token / API key",
+          "verify_ssl": "Verify SSL certificate"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure",
+        "data": {
+          "url": "Server address",
+          "token": "Token / API key",
+          "verify_ssl": "Verify SSL certificate"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach the server. Check the address and that Home Assistant can reach it.",
+      "invalid_auth": "The server rejected the token.",
+      "unknown": "Unexpected error, see the logs."
+    },
+    "abort": {
+      "already_configured": "This server is already set up.",
+      "reauth_successful": "Re-authenticated.",
+      "reconfigure_successful": "Updated.",
+      "wrong_server": "That address points to a different server than the one configured.",
+      "cannot_connect": "Could not reach the server.",
+      "invalid_auth": "The server rejected the token.",
+      "unknown": "Unexpected error."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Media Streams options",
+        "data": {
+          "scan_interval": "Polling interval",
+          "grace_period": "Grace period"
+        },
+        "data_description": {
+          "scan_interval": "How often to ask the server for sessions.",
+          "grace_period": "How long a session that vanishes from the server stays listed before it counts as stopped. Smooths over clients that briefly drop out. Set 0 to turn off."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "streams": { "name": "Streams" },
+      "transcoding": { "name": "Transcoding" },
+      "bandwidth": { "name": "Bandwidth" }
+    }
+  },
+  "issues": {
+    "deprecated_yaml": {
+      "title": "Media Streams YAML configuration was imported",
+      "description": "Your `sensor: - platform: media_streams` configuration has been moved into the UI and is no longer used. Remove it from configuration.yaml and restart Home Assistant. Settings now live under Settings → Devices & services → Media Streams."
+    },
+    "yaml_import_failed": {
+      "title": "Could not import Media Streams {server} server",
+      "description": "Importing the YAML configuration for {host} failed ({reason}). Add the server under Settings → Devices & services → Add integration → Media Streams instead, then remove the YAML entry."
+    }
+  }
+}
