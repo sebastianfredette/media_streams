@@ -2,7 +2,7 @@
  * Media Streams card for Home Assistant.
  * Served and registered automatically by the media_streams integration.
  */
-const CARD_VERSION = "1.2.1";
+const CARD_VERSION = "1.3.0";
 
 const TYPE_ICONS = {
   movie: "mdi:movie-open-outline",
@@ -32,7 +32,10 @@ const fmtTime = (secs) => {
 const esc = (v) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-const fmtRate = (kbps) => (kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbps` : `${kbps} kbps`);
+const fmtRate = (value) => {
+  const kbps = Number(value) || 0;
+  return kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbps` : `${Math.round(kbps)} kbps`;
+};
 
 const DECISION_LABELS = { direct: "Direct", copy: "Copy", transcode: "Transcode", burn: "Burned in" };
 
@@ -274,6 +277,7 @@ class MediaStreamsCard extends HTMLElement {
     this._built = false;
     this._states = [];
     this._history = null;
+    this._discovered = null;
     if (this._hass) this.hass = this._hass;
   }
 
@@ -310,10 +314,19 @@ class MediaStreamsCard extends HTMLElement {
 
   _entityIds(hass) {
     if (this._config.entities) return this._config.entities;
-    // No entities configured: use every Media Streams server sensor.
-    return Object.keys(hass.states)
+    // No entities configured: use every Media Streams server sensor. `hass` is set on
+    // every state change in Home Assistant, so don't scan all entities each time:
+    // reuse the list, and look again at most every 30 s or when one disappears.
+    const now = Date.now();
+    const cached = this._discovered;
+    if (cached && now - cached.at < 30000 && cached.ids.every((id) => hass.states[id])) {
+      return cached.ids;
+    }
+    const ids = Object.keys(hass.states)
       .filter((id) => id.startsWith("sensor.") && Array.isArray(hass.states[id].attributes.sessions) && hass.states[id].attributes.server_type)
       .sort();
+    this._discovered = { ids, at: now };
+    return ids;
   }
 
   _build() {
@@ -463,7 +476,8 @@ class MediaStreamsCard extends HTMLElement {
         entity_ids: this._ids,
         minimal_response: true,
         no_attributes: true,
-        significant_changes_only: false,
+        // Only rows where the count changed; attribute-only updates aren't needed.
+        significant_changes_only: true,
       });
       // Merge the servers into one step series of the total. Non-numeric states
       // (unavailable during a restart) carry the last value forward instead of

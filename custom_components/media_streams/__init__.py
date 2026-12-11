@@ -13,11 +13,12 @@ from homeassistant.components.http import HomeAssistantView, StaticPathConfig
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_TOKEN, CONF_URL, CONF_VERIFY_SSL, Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
-from .api import MediaServerError, create_client
+from .api import MediaServerAuthError, MediaServerError, create_client
 from .const import ART_URL, CARD_FILENAME, CARD_URL, CONF_SERVER_TYPE, DOMAIN, VERSION
 from .coordinator import MediaStreamsConfigEntry, MediaStreamsCoordinator
 
@@ -47,13 +48,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: MediaStreamsConfigEntry) -> bool:
     """Set up a media server from a config entry."""
-    client = create_client(
-        entry.data[CONF_SERVER_TYPE],
-        async_get_clientsession(hass, verify_ssl=entry.data.get(CONF_VERIFY_SSL, True)),
-        entry.data[CONF_URL],
-        entry.data[CONF_TOKEN],
-        verify_ssl=entry.data.get(CONF_VERIFY_SSL, True),
-    )
+    try:
+        client = create_client(
+            entry.data[CONF_SERVER_TYPE],
+            async_get_clientsession(hass, verify_ssl=entry.data.get(CONF_VERIFY_SSL, True)),
+            entry.data[CONF_URL],
+            entry.data[CONF_TOKEN],
+            verify_ssl=entry.data.get(CONF_VERIFY_SSL, True),
+        )
+    except MediaServerAuthError as err:
+        raise ConfigEntryAuthFailed(str(err)) from err
     coordinator = MediaStreamsCoordinator(hass, entry, client)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
@@ -94,11 +98,31 @@ class ArtworkView(HomeAssistantView):
             return web.Response(status=404)
         coordinator: MediaStreamsCoordinator = entry.runtime_data
         token = request.query.get("token", "")
-        if not hmac.compare_digest(token, coordinator.art_token):
-            return web.Response(status=403)
+        # Same answer as an unknown entry, so the endpoint can't be used to find entry IDs.
+        if not hmac.compare_digest(token.encode(), coordinator.art_token.encode()):
+            return web.Response(status=404)
         paths = coordinator.art_paths(key)
         if not paths:
             return web.Response(status=404)
+        cached = coordinator.art_cache.get(key)
+        if cached:
+            return _image_response(*cached)
+        # At most a few upstream fetches per server at a time, so a flood of
+        # requests can't tie up the connections polling needs.
+        async with coordinator.art_fetch_limit:
+            cached = coordinator.art_cache.get(key)
+            if cached:
+                return _image_response(*cached)
+            result = await self._fetch(coordinator, paths)
+        if result is None:
+            return web.Response(status=404)
+        coordinator.art_cache.put(key, *result)
+        return _image_response(*result)
+
+    @staticmethod
+    async def _fetch(
+        coordinator: MediaStreamsCoordinator, paths: list[str]
+    ) -> tuple[str, bytes] | None:
         # Try each candidate (e.g. series poster, then the episode's own image).
         for path in paths:
             try:
@@ -106,16 +130,31 @@ class ArtworkView(HomeAssistantView):
             except MediaServerError as err:
                 _log_art_failure(path, str(err))
                 continue
-            if not content_type.startswith("image/"):
-                _log_art_failure(path, f"server returned {content_type}, not an image")
+            content_type = content_type.split(";")[0].strip().lower()
+            # Raster formats only. SVG can carry script, and this response is served
+            # from Home Assistant's own origin without login.
+            if content_type not in SAFE_IMAGE_TYPES:
+                _log_art_failure(path, f"server returned {content_type or 'no type'}, not a supported image")
                 continue
-            return web.Response(
-                body=body,
-                content_type=content_type,
-                headers={"Cache-Control": "private, max-age=86400"},
-            )
-        return web.Response(status=404)
+            return content_type, body
+        return None
 
+
+def _image_response(content_type: str, body: bytes) -> web.Response:
+    return web.Response(
+        body=body,
+        content_type=content_type,
+        headers={
+            "Cache-Control": "private, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
+    )
+
+
+SAFE_IMAGE_TYPES = frozenset(
+    {"image/jpeg", "image/png", "image/webp", "image/gif", "image/avif"}
+)
 
 _logged_art_failures: set[str] = set()
 

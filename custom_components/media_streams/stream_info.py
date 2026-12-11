@@ -68,6 +68,9 @@ JELLYFIN_REASONS = {
 }
 
 
+MAX_REASONS = 10
+
+
 def codec(name: str | None) -> str | None:
     """Display name for a codec."""
     if not name:
@@ -167,8 +170,13 @@ def jellyfin_details(raw: dict[str, Any], method: str) -> dict[str, Any]:
 
     raw_reasons = tc.get("TranscodeReasons") or []
     if isinstance(raw_reasons, str):
-        raw_reasons = [r.strip() for r in raw_reasons.split(",") if r.strip()]
-    reasons = [JELLYFIN_REASONS.get(r, _sentence(r)) for r in raw_reasons] if transcoding else []
+        raw_reasons = raw_reasons.split(",", MAX_REASONS)[:MAX_REASONS]
+    if not isinstance(raw_reasons, list):
+        raw_reasons = []
+    raw_reasons = [r.strip()[:64] for r in raw_reasons[:MAX_REASONS] if isinstance(r, str) and r.strip()]
+    reasons = (
+        [JELLYFIN_REASONS.get(r) or _sentence(r) for r in raw_reasons] if transcoding else []
+    )
 
     v = pick("Video", None)
     video = None
@@ -370,7 +378,8 @@ def plex_details(
 
     speed = tc.get("speed")
     try:
-        speed = round(float(speed), 1) if speed is not None else None
+        # Nearest 0.5x: the raw figure jitters every poll and would force state writes.
+        speed = round(float(speed) * 2) / 2 if speed is not None else None
     except (TypeError, ValueError):
         speed = None
 
@@ -388,4 +397,83 @@ def plex_details(
         "throttled": bool(tc.get("throttled")) if transcoding else None,
         "address": player.get("address") or player.get("remotePublicAddress"),
         "client_version": player.get("version"),
+    }
+
+
+# --------------------------------------------------------------------------- output
+
+
+def compact_media(media: dict[str, Any]) -> dict[str, Any]:
+    """The few fields of a Plex library Media element that plex_details uses."""
+    keep = ("id", "container", "videoCodec", "audioCodec", "audioChannels", "height", "width",
+            "videoResolution", "bitrate")
+    stream_keep = ("streamType", "codec", "channels", "height", "width", "colorTrc", "DOVIPresent",
+                   "languageCode", "language", "displayTitle", "selected")
+    parts = media.get("Part")
+    part = parts[0] if isinstance(parts, list) and parts and isinstance(parts[0], dict) else {}
+    streams = part.get("Stream") if isinstance(part.get("Stream"), list) else []
+    kept = []
+    for stream_type in (1, 2, 3):
+        of_type = [st for st in streams if isinstance(st, dict) and str(st.get("streamType")) == str(stream_type)]
+        chosen = next((st for st in of_type if st.get("selected")), of_type[0] if of_type else None)
+        if chosen:
+            kept.append({k: _scalar(chosen.get(k)) for k in stream_keep if k in chosen})
+    return {**{k: _scalar(media.get(k)) for k in keep if k in media}, "Part": [{"Stream": kept}]}
+
+
+def _scalar(value: Any) -> Any:
+    if isinstance(value, str):
+        return value[:128]
+    if isinstance(value, (bool, int, float)) or value is None:
+        return value
+    return None
+
+
+def _str(value: Any, limit: int = 120) -> str | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        value = str(value)
+    if not isinstance(value, str) or not value:
+        return None
+    value = value.encode("utf-8", "replace").decode("utf-8")
+    return value if len(value) <= limit else value[: limit - 1] + "…"
+
+
+def _num(value: Any) -> int | float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value != value or value in (float("inf"), float("-inf")) or abs(value) >= 2**53:
+        return None
+    return value
+
+
+DECISIONS = ("direct", "copy", "transcode", "burn")
+
+
+def clean_details(details: Any) -> dict[str, Any]:
+    """Details in exactly the documented shape, with every leaf typed and short."""
+    if not isinstance(details, dict):
+        return {}
+
+    def track(value: Any) -> dict[str, Any] | None:
+        if not isinstance(value, dict):
+            return None
+        decision = value.get("decision") if value.get("decision") in DECISIONS else "direct"
+        return {"decision": decision, "source": _str(value.get("source")), "output": _str(value.get("output"))}
+
+    container_value = details.get("container")
+    reasons = details.get("reasons") if isinstance(details.get("reasons"), list) else []
+    return {
+        "reasons": [r for r in (_str(x) for x in reasons[:MAX_REASONS]) if r],
+        "video": track(details.get("video")),
+        "audio": track(details.get("audio")),
+        "subtitle": track(details.get("subtitle")),
+        "container": {"source": _str(container_value.get("source"), 20), "output": _str(container_value.get("output"), 20)}
+        if isinstance(container_value, dict)
+        else None,
+        "source_bitrate": _num(details.get("source_bitrate")),
+        "hardware": _str(details.get("hardware"), 60),
+        "speed": _num(details.get("speed")),
+        "throttled": details.get("throttled") if isinstance(details.get("throttled"), bool) else None,
+        "address": _str(details.get("address"), 64),
+        "client_version": _str(details.get("client_version"), 40),
     }

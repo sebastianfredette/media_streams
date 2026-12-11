@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 
 from .coordinator import MediaStreamsConfigEntry
 
-TO_REDACT = {CONF_TOKEN, CONF_URL, "image", "user"}
+TO_REDACT = {CONF_TOKEN, CONF_URL, "image", "user", "address"}
 
 
 async def async_get_config_entry_diagnostics(

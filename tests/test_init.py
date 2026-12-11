@@ -219,8 +219,13 @@ async def test_artwork_proxy_and_card(
     assert await resp.read() == b"\x89PNG"
     assert resp.headers["Content-Type"] == "image/png"
 
+    assert resp.headers["X-Content-Type-Options"] == "nosniff"
+    assert "sandbox" in resp.headers["Content-Security-Policy"]
+
     resp = await client.get(url.replace("token=", "token=x"))
-    assert resp.status == 403
+    assert resp.status == 404  # same as an unknown entry: nothing to enumerate
+    resp = await client.get(url.split("?")[0] + "?token=%C3%A9")  # non-ASCII must not 500
+    assert resp.status == 404
     key = url.split("/")[-1].split("?")[0]
     resp = await client.get(url.replace(f"/{key}?", "/nope?"))
     assert resp.status == 404
@@ -290,3 +295,128 @@ async def test_artwork_survives_item_switch(
         resp = await client.get(url)
         assert resp.status == 200
         assert aioclient_mock.mock_calls[0][1].query["url"].startswith(thumb)
+
+
+async def test_artwork_rejects_unsafe_types(
+    hass: HomeAssistant,
+    hass_client_no_auth,
+    aioclient_mock: AiohttpClientMocker,
+    plex_entry: MockConfigEntry,
+) -> None:
+    """A server can't get SVG (scriptable) or HTML served from Home Assistant's origin."""
+    await async_setup_component(hass, "http", {})
+    _plex(aioclient_mock)
+    aioclient_mock.get(
+        f"{PLEX_URL}/photo/:/transcode",
+        text="<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>",
+        headers={"Content-Type": "image/svg+xml"},
+    )
+    plex_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(plex_entry.entry_id)
+    await hass.async_block_till_done()
+
+    client = await hass_client_no_auth()
+    url = hass.states.get(ENTITY).attributes["sessions"][0]["image"]
+    resp = await client.get(url)
+    assert resp.status == 404
+    assert "svg" not in (resp.headers.get("Content-Type") or "")
+
+
+async def test_malformed_session_is_skipped(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, plex_entry: MockConfigEntry
+) -> None:
+    """One unreadable session doesn't take the others (or the sensor) down."""
+    metadata = load("plex_sessions.json")["MediaContainer"]["Metadata"]
+    broken = copy.deepcopy(metadata[0])
+    broken["Session"]["id"] = "broken"
+    broken["parentIndex"] = "not a number"
+    _plex(aioclient_mock, [broken, metadata[2], "garbage"])
+    plex_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(plex_entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(ENTITY)
+    assert state.state == "1"
+    assert [s["id"] for s in state.attributes["sessions"]] == ["plex-c"]
+
+
+async def test_oversized_response_rejected(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, plex_entry: MockConfigEntry
+) -> None:
+    """A huge response is refused instead of being buffered."""
+    from custom_components.media_streams import api
+
+    _plex(aioclient_mock, text="[" + " " * (api.MAX_JSON_BYTES + 10) + "]")
+    plex_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(plex_entry.entry_id)
+    await hass.async_block_till_done()
+    assert plex_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_steady_playback_does_not_rewrite_state(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    plex_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Position advancing as expected keeps attributes unchanged; a seek republishes."""
+    item = load("plex_sessions.json")["MediaContainer"]["Metadata"][0]  # playing, 600 s in
+    _plex(aioclient_mock, [item])
+    plex_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(plex_entry.entry_id)
+    await hass.async_block_till_done()
+    first = hass.states.get(ENTITY)
+
+    item = copy.deepcopy(item)
+    item["viewOffset"] += 15_000  # exactly as predicted 15 s later
+    _plex(aioclient_mock, [item])
+    await _poll(hass, freezer)
+    assert hass.states.get(ENTITY).last_updated == first.last_updated
+
+    item = copy.deepcopy(item)
+    item["viewOffset"] += 600_000  # seek ahead 10 minutes
+    _plex(aioclient_mock, [item])
+    await _poll(hass, freezer)
+    seeked = hass.states.get(ENTITY)
+    assert seeked.last_updated != first.last_updated
+    assert seeked.attributes["sessions"][0]["position"] == 1215
+
+
+async def test_rotating_ids_are_capped(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    plex_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A server inventing new session ids every poll can't grow the list past the cap."""
+    from custom_components.media_streams.api import MAX_SESSIONS
+
+    base = load("plex_sessions.json")["MediaContainer"]["Metadata"][2]
+    plex_entry.add_to_hass(hass)
+    for poll in range(4):
+        batch = [{**base, "Session": {"id": f"p{poll}-{i}"}} for i in range(MAX_SESSIONS)]
+        _plex(aioclient_mock, batch)
+        if poll == 0:
+            await hass.config_entries.async_setup(plex_entry.entry_id)
+            await hass.async_block_till_done()
+        else:
+            await _poll(hass, freezer)
+    assert int(hass.states.get(ENTITY).state) == MAX_SESSIONS
+
+
+async def test_events_are_slim(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    plex_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Recorded events carry neither the artwork URL (token) nor the bulky details."""
+    started = async_capture_events(hass, EVENT_SESSION_STARTED)
+    _plex(aioclient_mock, [])
+    plex_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(plex_entry.entry_id)
+    await hass.async_block_till_done()
+    _plex(aioclient_mock)
+    await _poll(hass, freezer)
+    assert started
+    assert "image" not in started[0].data
+    assert "details" not in started[0].data

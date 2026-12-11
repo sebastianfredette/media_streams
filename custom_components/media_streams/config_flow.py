@@ -32,7 +32,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .api import MediaServerAuthError, MediaServerError, ServerInfo, create_client
+from .api import MediaServerAuthError, MediaServerError, ServerInfo, clean_token, create_client
 from .const import (
     CONF_GRACE_PERIOD,
     CONF_SERVER_TYPE,
@@ -61,15 +61,17 @@ def _normalise_url(url: str, server_type: str) -> str:
     return str(parsed).rstrip("/")
 
 
-def _server_schema(defaults: Mapping[str, Any], *, include_url: bool = True) -> vol.Schema:
+def _server_schema(
+    defaults: Mapping[str, Any], *, include_url: bool = True, token_optional: bool = False
+) -> vol.Schema:
     fields: dict[Any, Any] = {}
     if include_url:
         fields[vol.Required(CONF_URL, default=defaults.get(CONF_URL, ""))] = TextSelector(
             TextSelectorConfig(type=TextSelectorType.URL)
         )
-    fields[vol.Required(CONF_TOKEN, default=defaults.get(CONF_TOKEN, ""))] = TextSelector(
-        TextSelectorConfig(type=TextSelectorType.PASSWORD)
-    )
+    # The saved token is never used as a default: defaults are sent to the browser.
+    token_key = vol.Optional(CONF_TOKEN) if token_optional else vol.Required(CONF_TOKEN)
+    fields[token_key] = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
     fields[vol.Optional(CONF_VERIFY_SSL, default=defaults.get(CONF_VERIFY_SSL, True))] = bool
     return vol.Schema(fields)
 
@@ -92,6 +94,10 @@ class MediaStreamsConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _validate(
         self, server_type: str, data: Mapping[str, Any]
     ) -> tuple[ServerInfo | None, dict[str, str]]:
+        try:
+            clean_token(data[CONF_TOKEN])
+        except MediaServerAuthError:
+            return None, {"base": "invalid_auth"}
         client = create_client(
             server_type,
             async_get_clientsession(self.hass, verify_ssl=data.get(CONF_VERIFY_SSL, True)),
@@ -137,6 +143,7 @@ class MediaStreamsConfigFlow(ConfigFlow, domain=DOMAIN):
             data = {
                 **user_input,
                 CONF_URL: _normalise_url(user_input[CONF_URL], self._server_type),
+                CONF_TOKEN: user_input[CONF_TOKEN].strip(),
                 CONF_SERVER_TYPE: self._server_type,
             }
             info, errors = await self._validate(self._server_type, data)
@@ -183,7 +190,7 @@ class MediaStreamsConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
-            data = {**entry.data, **user_input}
+            data = {**entry.data, **user_input, CONF_TOKEN: user_input[CONF_TOKEN].strip()}
             info, errors = await self._validate(entry.data[CONF_SERVER_TYPE], data)
             if info:
                 return self.async_update_reload_and_abort(entry, data=data)
@@ -206,6 +213,8 @@ class MediaStreamsConfigFlow(ConfigFlow, domain=DOMAIN):
                 **entry.data,
                 **user_input,
                 CONF_URL: _normalise_url(user_input[CONF_URL], server_type),
+                # Left blank: keep the saved token.
+                CONF_TOKEN: (user_input.get(CONF_TOKEN) or "").strip() or entry.data[CONF_TOKEN],
             }
             info, errors = await self._validate(server_type, data)
             if info:
@@ -214,7 +223,7 @@ class MediaStreamsConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_update_reload_and_abort(entry, data=data)
         return self.async_show_form(
             step_id="reconfigure",
-            data_schema=_server_schema(user_input or entry.data),
+            data_schema=_server_schema(user_input or entry.data, token_optional=True),
             errors=errors,
         )
 

@@ -5,7 +5,15 @@ from __future__ import annotations
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from custom_components.media_streams.api import JellyfinClient, PlexClient
+import pytest
+
+from custom_components.media_streams.api import (
+    MAX_SESSIONS,
+    MAX_TEXT,
+    JellyfinClient,
+    MediaServerError,
+    PlexClient,
+)
 
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
@@ -123,7 +131,7 @@ async def test_plex_details(hass: HomeAssistant, aioclient_mock: AiohttpClientMo
     assert d["container"] == {"source": "MKV", "output": "MPEG-TS"}
     assert d["source_bitrate"] == 60000
     assert d["hardware"] == "Intel (QuickSync)"
-    assert d["speed"] == 1.4
+    assert d["speed"] == 1.5  # 1.4 rounded to the nearest 0.5x
     assert d["address"] == "198.51.100.9"
 
     assert episode.details["video"]["decision"] == "direct"
@@ -134,3 +142,72 @@ async def test_plex_details(hass: HomeAssistant, aioclient_mock: AiohttpClientMo
     calls = len(aioclient_mock.mock_calls)
     await client.async_get_sessions()
     assert len(aioclient_mock.mock_calls) == calls + 1
+
+
+async def test_redirect_same_host_followed(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    """http -> https on the same host is followed."""
+    aioclient_mock.get(
+        f"{JELLYFIN_URL}/Sessions", status=301, headers={"Location": "https://jf.local:8920/Sessions"}
+    )
+    aioclient_mock.get("https://jf.local:8920/Sessions", json=[])
+    client = JellyfinClient(async_get_clientsession(hass), JELLYFIN_URL, "jf-key")
+    assert await client.async_get_sessions() == []
+
+
+async def test_redirect_other_host_refused(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    """A redirect elsewhere is not followed, so the token never goes there."""
+    aioclient_mock.get(
+        f"{PLEX_URL}/status/sessions", status=302, headers={"Location": "https://sso.example.com/login"}
+    )
+    client = PlexClient(async_get_clientsession(hass), PLEX_URL, "plex-token")
+    with pytest.raises(MediaServerError, match="not following"):
+        await client.async_get_sessions()
+    assert all("sso.example.com" not in str(call[1]) for call in aioclient_mock.mock_calls)
+
+
+async def test_server_data_is_bounded(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    """Huge text, absurd numbers and too many sessions are clamped."""
+    base = load("plex_sessions.json")["MediaContainer"]["Metadata"][2]
+    many = []
+    for i in range(MAX_SESSIONS + 10):
+        item = {**base, "Session": {"id": f"s{i}"}, "title": "x" * 10_000, "duration": 1e308 * 10}
+        many.append(item)
+    aioclient_mock.get(f"{PLEX_URL}/status/sessions", json={"MediaContainer": {"Metadata": many}})
+    client = PlexClient(async_get_clientsession(hass), PLEX_URL, "plex-token")
+    sessions = await client.async_get_sessions()
+    assert len(sessions) == MAX_SESSIONS
+    assert len(sessions[0].title) == MAX_TEXT
+    assert sessions[0].duration is None  # infinity dropped
+
+
+async def test_hostile_jellyfin_payload(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    """A huge reasons string, a dict id and a lone surrogate are all handled quickly."""
+    import json
+    import time
+
+    import orjson
+
+    base = load("jellyfin_sessions.json")[0]
+    hostile = {
+        **base,
+        "Id": {"nested": "dict"},
+        "NowPlayingItem": {**base["NowPlayingItem"], "Name": "bad \ud800 title"},
+        "TranscodingInfo": {**base["TranscodingInfo"], "TranscodeReasons": "AbcDefGhi," * 300_000},
+    }
+    body = json.dumps([hostile])  # emits the lone surrogate as \\ud800, like a hostile server could
+    aioclient_mock.get(f"{JELLYFIN_URL}/Sessions", text=body)
+    client = JellyfinClient(async_get_clientsession(hass), JELLYFIN_URL, "jf-key")
+    started = time.monotonic()
+    (session,) = await client.async_get_sessions()
+    assert time.monotonic() - started < 1
+    assert len(session.details["reasons"]) <= 10
+    assert isinstance(session.id, str)
+    orjson.dumps(session.as_dict())  # what HA does; a lone surrogate would raise here
+
+
+async def test_malformed_redirect(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    """A broken Location header is a server error, not a crash."""
+    aioclient_mock.get(f"{PLEX_URL}/status/sessions", status=302, headers={"Location": "http://[::1"})
+    client = PlexClient(async_get_clientsession(hass), PLEX_URL, "plex-token")
+    with pytest.raises(MediaServerError):
+        await client.async_get_sessions()
