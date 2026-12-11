@@ -1,120 +1,137 @@
 # Media Streams for Home Assistant
 
-This custom integration allows you to monitor active streams from your Jellyfin and/or Plex media servers in Home Assistant.
+See what's playing on your **Plex** and **Jellyfin** servers: who's watching, what, on which device, how far in, and whether the server is transcoding. It comes with a dashboard card that needs no setup.
+
+## Features
+
+- **UI setup**: add a server under *Settings → Devices & services*; no YAML needed.
+- **Steady data**:
+  - Sessions keep their order.
+  - A client that drops out of one poll doesn't count as a stop and restart.
+  - A single failed request doesn't send the sensor to `unknown`.
+- **Per server**: a stream count sensor (with the session list), a transcode count, and total bandwidth.
+- **Automation events**: `media_streams_session_started` and `media_streams_session_ended`.
+- **Dashboard card**:
+  - Artwork, smooth progress bars, and transcode and quality badges.
+  - All your servers in one list.
+  - Installed automatically, with a visual editor.
+- **Re-authentication**: if a token stops working, Home Assistant asks for a new one instead of failing silently.
+- **Jellyfin 10.11+** works, including servers with legacy authorization turned off.
 
 ## Installation
 
-### Method 1: HACS (Recommended)
+### HACS / Marketplace
 
-1. Make sure you have [HACS](https://hacs.xyz/) installed.
-2. Add this repository as a custom repository in HACS:
-   - Go to HACS > Integrations
-   - Click the three dots in the top right corner
-   - Select "Custom repositories"
-   - Add the URL to your repository
-   - Select "Integration" as the category
-   - Click "Add"
-3. Install the "Media Streams" integration from HACS.
-4. Restart Home Assistant.
+1. Add `https://github.com/sebastianfredette/media_streams` as a custom repository (category **Integration**).
+2. Install **Media Streams** and restart Home Assistant.
 
-### Method 2: Manual Installation
+### Manual
 
-1. Create the following folder structure in your Home Assistant configuration directory:
-   ```
-   custom_components/media_streams/
-   ```
-2. Copy all the files from this repository's `custom_components/media_streams/` folder to your newly created folder.
-3. Restart Home Assistant.
+Copy `custom_components/media_streams/` into your `config/custom_components/` folder and restart.
 
-## Configuration
+## Setup
 
-### Step 1: Configure the Sensors
+*Settings → Devices & services → Add integration → Media Streams*. Then pick Plex or Jellyfin and enter:
 
-Add the following to your `configuration.yaml`:
+| Field | Plex | Jellyfin |
+| --- | --- | --- |
+| Server address | `192.168.1.10` (port 32400 is assumed) or a full URL | `192.168.1.10` (port 8096 is assumed) or a full URL |
+| Token | Your [X-Plex-Token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/) | An API key from *Dashboard → API Keys* |
+
+Add each server separately. Each server's **Configure** button sets:
+
+- **Polling interval** (default 15 s)
+- **Grace period** (default 45 s): how long a vanished session stays listed before it counts as stopped.
+
+### Upgrading from 0.x (YAML)
+
+Your existing `sensor: - platform: media_streams` entries are **imported automatically** on first start, and entity IDs like `sensor.media_streams_plex` stay the same. Afterwards:
+
+1. Remove the YAML block (a repair notice will remind you) and restart.
+2. If you added `/local/community/media-streams-card/media-streams-card.js` as a dashboard resource, **remove that resource** and delete the old file. The integration now serves the card itself.
+
+## Entities
+
+For a server named *Plex NAS*:
+
+| Entity | State | Notes |
+| --- | --- | --- |
+| `sensor.plex_nas` | Number of streams | Attributes: `playing`, `paused`, `sessions` |
+| `sensor.plex_nas_transcoding` | Number of transcoded streams | |
+| `sensor.plex_nas_bandwidth` | Total bitrate (Mbit/s) | Plex reports this accurately; for Jellyfin it is an estimate |
+
+Each entry in `sessions` has:
+
+`id`, `user`, `title`, `subtitle`, `media_type` (`movie`/`episode`/`track`/`live`/`video`/`other`), `state` (`playing`/`paused`/`buffering`), `position`, `duration`, `progress` (%), `device`, `client`, `method` (`direct_play`/`direct_stream`/`transcode`), `quality`, `bitrate` (kbit/s), `location` (Plex: `lan`/`wan`), `started`, `image`.
+
+The session list is not written to the recorder database, so it won't bloat your history. The count is recorded.
+
+## Dashboard card
+
+The card is loaded automatically. Add **Media Streams** from the card picker, or:
 
 ```yaml
-sensor:
-  - platform: media_streams
-    name: Media Streams  # Optional, default is "Media Streams"
-    server_type: jellyfin
-    host: YOUR_JELLYFIN_SERVER_IP
-    port: 8096  # Optional, default is 8096
-    ssl: false  # Optional, default is false
-    api_key: YOUR_JELLYFIN_API_KEY  # Recommended authentication method
-
-  - platform: media_streams
-    name: Media Streams  # Optional, default is "Media Streams"
-    server_type: plex
-    host: YOUR_PLEX_SERVER_IP
-    port: 32400  # Optional, default is 32400
-    ssl: false  # Optional, default is false
-    api_key: YOUR_PLEX_TOKEN  # Recommended authentication method
-    # Alternative authentication:
-    # username: YOUR_PLEX_USERNAME
-    # password: YOUR_PLEX_PASSWORD
+type: custom:media-streams-card
 ```
 
-### Step 2: Install the Custom Card
+With no options it shows every server. Optional settings:
 
-1. Create the following folder structure:
-   ```
-   www/community/media-streams-card/
-   ```
-2. Copy the `media-streams-card.js` file to this folder.
+```yaml
+type: custom:media-streams-card
+title: Now Playing        # "" hides the header
+entities:                 # limit to specific servers
+  - sensor.plex_nas
+show_artwork: true
+show_progress: true
+hide_when_empty: false    # hide the card when nothing is playing
+```
 
-3. Add the card resource in your Lovelace configuration:
-   - Go to Configuration > Lovelace Dashboards > Resources
-   - Click "Add Resource"
-   - URL: `/local/community/media-streams-card/media-streams-card.js`
-   - Resource type: "JavaScript Module"
+Clicking a stream opens the server sensor's details. Artwork is proxied through Home Assistant, so your server token never reaches the browser.
 
-### Step 3: Add the Card to Your Dashboard
+## Automation examples
 
-1. Go to your dashboard
-2. Click the "Edit" button
-3. Click "Add Card"
-4. Scroll down and select "Custom: Media Streams Card"
-5. Configure the card:
-   ```yaml
-   type: 'custom:media-streams-card'
-   jellyfin_entity: sensor.media_streams_jellyfin
-   plex_entity: sensor.media_streams_plex
-   ```
-6. Click "Save"
+Notify when someone starts watching remotely:
 
-## Getting API Keys
+```yaml
+triggers:
+  - trigger: event
+    event_type: media_streams_session_started
+conditions:
+  - "{{ trigger.event.data.location == 'wan' }}"
+actions:
+  - action: notify.mobile_app_phone
+    data:
+      message: "{{ trigger.event.data.user }} started {{ trigger.event.data.title }} on {{ trigger.event.data.device }}"
+```
 
-### Jellyfin
+Dim the lights when a movie starts in the living room:
 
-1. In Jellyfin, go to Dashboard > Administration > API Keys
-2. Create a new API key
-3. Copy the API key and use it in your configuration
+```yaml
+triggers:
+  - trigger: event
+    event_type: media_streams_session_started
+    event_data:
+      media_type: movie
+      device: Living Room
+actions:
+  - action: light.turn_off
+    target:
+      area_id: living_room
+```
 
-### Plex
-
-To get your Plex token:
-
-1. Log in to Plex Web App
-2. Play any video
-3. Open your browser's developer tools (F12)
-4. Go to Network tab
-5. Look for a request to the Plex server
-6. Find the `X-Plex-Token` parameter in the URL
-7. Copy this token and use it as your `api_key` in the configuration
+Event data contains every session field listed above, plus `server`, `server_type` and `config_entry_id`. `session_ended` fires after the grace period.
 
 ## Troubleshooting
 
-If you encounter issues:
+- **Jellyfin shows nothing / "invalid authentication"**: create a fresh API key under *Dashboard → API Keys*. User passwords don't work.
+- **Counts still feel jumpy**: raise the grace period in the integration options.
+- **Card not found after updating**: hard-refresh the browser, and make sure the old `/local/community/media-streams-card/...` resource is removed.
+- Download diagnostics from the integration page (tokens are redacted) when opening an issue.
 
-1. Check your Home Assistant logs for errors related to the `media_streams` component
-2. Verify that your media server is reachable from Home Assistant
-3. Confirm that your API key or credentials are correct
-4. Make sure your user has sufficient privileges on the media server
+## Development
 
-## Advanced Customization
-
-The card and sensors can be further customized:
-
-- Use template sensors to create alerts when stream count exceeds a threshold
-- Create automations based on specific users streaming content
-- Customize the card appearance using your own CSS in card-mod
+```bash
+python3.13 -m venv .venv && . .venv/bin/activate
+pip install -r requirements_test.txt
+pytest
+```

@@ -1,0 +1,51 @@
+[
+  {
+    "Id": "jf-session-episode",
+    "UserName": "alex",
+    "Client": "Jellyfin Web",
+    "DeviceName": "Firefox",
+    "DeviceId": "dev1",
+    "PlayState": {"PositionTicks": 6000000000, "IsPaused": false, "PlayMethod": "Transcode"},
+    "TranscodingInfo": {"Bitrate": 8000000, "IsVideoDirect": false, "IsAudioDirect": true, "Width": 1280, "Height": 720},
+    "NowPlayingItem": {
+      "Id": "ep1", "Name": "Pilot", "Type": "Episode", "MediaType": "Video",
+      "SeriesName": "The Show", "SeriesId": "series1", "SeriesPrimaryImageTag": "tag",
+      "ParentIndexNumber": 1, "IndexNumber": 2, "RunTimeTicks": 24000000000,
+      "MediaStreams": [{"Type": "Video", "Width": 1920, "Height": 1080, "BitRate": 10000000}]
+    }
+  },
+  {
+    "Id": "jf-session-starting",
+    "UserName": "sam",
+    "Client": "Jellyfin Android TV",
+    "DeviceName": "Living Room TV",
+    "DeviceId": "dev2",
+    "PlayState": {"IsPaused": false},
+    "NowPlayingItem": {
+      "Id": "mov1", "Name": "A Movie", "Type": "Movie", "MediaType": "Video", "ProductionYear": 2024,
+      "RunTimeTicks": 72000000000, "ImageTags": {"Primary": "abc"},
+      "MediaStreams": [{"Type": "Video", "Width": 3840, "Height": 1600}]
+    }
+  },
+  {
+    "Id": "jf-session-music",
+    "UserName": "alex",
+    "Client": "Finamp",
+    "DeviceName": "Phone",
+    "DeviceId": "dev3",
+    "PlayState": {"PositionTicks": 300000000, "IsPaused": true, "PlayMethod": "DirectPlay"},
+    "NowPlayingItem": {
+      "Id": "t1", "Name": "Song", "Type": "Audio", "MediaType": "Audio",
+      "AlbumArtist": "Band", "Album": "Record", "AlbumId": "alb1", "AlbumPrimaryImageTag": "x",
+      "RunTimeTicks": 2400000000
+    }
+  },
+  {
+    "Id": "jf-idle",
+    "UserName": "alex",
+    "Client": "Jellyfin Web",
+    "DeviceName": "Chrome",
+    "DeviceId": "dev4",
+    "PlayState": {}
+  }
+]

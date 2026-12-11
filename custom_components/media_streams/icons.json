@@ -1,0 +1,9 @@
+{
+  "entity": {
+    "sensor": {
+      "streams": { "default": "mdi:play-network", "range": { "0": "mdi:play-network-outline", "1": "mdi:play-network" } },
+      "transcoding": { "default": "mdi:cog-transfer", "range": { "0": "mdi:cog-transfer-outline", "1": "mdi:cog-transfer" } },
+      "bandwidth": { "default": "mdi:speedometer" }
+    }
+  }
+}
